@@ -1816,10 +1816,13 @@
         const target = activeBar || bars[0];
         if (target && target.matches && target.matches.length > 0 && target.currentIndex >= 0) {
             const activeMatch = target.matches[target.currentIndex];
-            if (activeMatch && activeMatch.element && activeMatch.element.isConnected) {
+            const anchor = getMatchAnchor(activeMatch);
+            if (anchor && anchor.isConnected) {
                 if (activeMatch.type === 'mark') {
+                    // <wbr>로 나뉜 조각 전체(첫 조각 시작 ~ 마지막 조각 끝)를 선택
                     const range = document.createRange();
-                    range.selectNodeContents(activeMatch.element);
+                    range.setStartBefore(activeMatch.elements[0]);
+                    range.setEndAfter(activeMatch.elements[activeMatch.elements.length - 1]);
                     sel.removeAllRanges();
                     sel.addRange(range);
                     return sel;
@@ -2322,6 +2325,30 @@
     }
 
     //------------------------------------------------------------------------------------------------------
+    // 텍스트 노드 바로 앞이 <wbr>(줄바꿈 허용 위치)이고, 그 앞이 텍스트 노드이면 그 텍스트 노드를 반환한다.
+    // Jenkins 등은 긴 문자열을 honda<wbr>_28<wbr>.5my처럼 여러 텍스트 노드로 나누므로,
+    // 화면에 이어 보이는 문자열을 하나로 검색하기 위해 연결 대상을 판별한다. (연속된 <wbr>도 허용)
+    // 입력: node - 검사할 텍스트 노드
+    // 출력: <wbr>로만 분리된 직전 텍스트 노드 또는 null
+    //------------------------------------------------------------------------------------------------------
+    function getWbrJoinedPrevText(node) {
+        let sib = node.previousSibling;
+        if (!sib || sib.nodeType !== Node.ELEMENT_NODE || sib.localName !== 'wbr') return null;
+        while (sib && sib.nodeType === Node.ELEMENT_NODE && sib.localName === 'wbr') sib = sib.previousSibling;
+        return (sib && sib.nodeType === Node.TEXT_NODE) ? sib : null;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 일치 항목의 대표 엘리먼트를 반환한다 (mark 일치는 첫 번째 조각, input 일치는 해당 입력 요소).
+    // 입력: match - 검색바 matches 배열의 일치 항목
+    // 출력: 대표 엘리먼트 또는 null
+    //------------------------------------------------------------------------------------------------------
+    function getMatchAnchor(match) {
+        if (!match) return null;
+        return match.type === 'mark' ? (match.elements[0] || null) : match.element;
+    }
+
+    //------------------------------------------------------------------------------------------------------
     // 텍스트 노드의 부모 엘리먼트가 실제 화면에 렌더링되는 상태인지 판별한다.
     // display:none / visibility:hidden 영역의 텍스트는 스크롤 이동이 불가능해 검색 결과에서 제외하되,
     // 접힌 <details> 내부는 브라우저 기본 검색과 동일하게 검색 대상으로 허용한다.
@@ -2346,6 +2373,8 @@
     //------------------------------------------------------------------------------------------------------
     // 모든 검색바의 패턴을 페이지 전체에서 동시에 탐색하여 겹침 없이 하이라이트 요소를 생성한다.
     // 검색 범위: 일반 본문 + open Shadow DOM(Web Components) + 동일 출처 iframe 문서
+    // <wbr>로만 분리된 텍스트 노드들은 하나의 문자열로 연결해 검색하고, 일치 구간은 원래 노드별 <mark> 조각으로
+    // 나누어 표시한다. 조각들은 일치 항목 1건(elements 배열)으로 관리하며 원본 <wbr>는 그대로 유지한다.
     // 성능 최적화:
     // 1) 일반 문자열 검색 시 정규식 대신 C++ 기반의 indexOf/includes 사전 검사로 비매칭 노드 고속 통과
     // 2) TreeWalker에서 비 HTML 네임스페이스(SVG/MathML) 및 비텍스트 태그 사전 제외
@@ -2484,10 +2513,38 @@
 
             while (currentNode) {
                 if (nodesToProcess.length >= 1500 || areAllBarsFull()) break;
-                const isText = (currentNode.nodeType === Node.TEXT_NODE);
-                const val = isText ? currentNode.nodeValue : (currentNode.value || currentNode.placeholder || '');
-                let matched = false;
+                let entry;
+                let nextNode;
+                if (currentNode.nodeType === Node.TEXT_NODE) {
+                    // <wbr>로만 분리된 연속 텍스트 노드를 하나의 검색 단위로 묶는다 (<wbr>는 SKIP되어 순회에 나타나지 않음)
+                    const nodes = [currentNode];
+                    nextNode = walker.nextNode();
+                    while (
+                        nextNode &&
+                        nextNode.nodeType === Node.TEXT_NODE &&
+                        getWbrJoinedPrevText(nextNode) === nodes[nodes.length - 1]
+                    ) {
+                        nodes.push(nextNode);
+                        nextNode = walker.nextNode();
+                    }
+                    entry = {
+                        isText: true,
+                        nodes: nodes,
+                        text: nodes.length === 1 ? currentNode.nodeValue : nodes.map(n => n.nodeValue).join(''),
+                        targetEl: currentNode.parentElement
+                    };
+                } else {
+                    nextNode = walker.nextNode();
+                    entry = {
+                        isText: false,
+                        node: currentNode,
+                        text: currentNode.value || currentNode.placeholder || '',
+                        targetEl: currentNode
+                    };
+                }
 
+                const val = entry.text;
+                let matched = false;
                 for (const item of activeSearchBars) {
                     if (item.bar.matches.length >= MAX_MATCHES_PER_BAR) continue;
                     if (item.isSimpleText) {
@@ -2502,15 +2559,10 @@
                 }
 
                 // 화면에 렌더링되지 않는(display:none 등) 영역은 이동이 불가능하므로 최종 제외
-                const targetEl = isText ? currentNode.parentElement : currentNode;
-                if (matched && isVisibleForSearch(targetEl, visibilityCache)) {
-                    nodesToProcess.push({
-                        node: currentNode,
-                        isText: isText,
-                        text: val
-                    });
+                if (matched && isVisibleForSearch(entry.targetEl, visibilityCache)) {
+                    nodesToProcess.push(entry);
                 }
-                currentNode = walker.nextNode();
+                currentNode = nextNode;
             }
         }
 
@@ -2564,43 +2616,60 @@
             if (nonOverlapping.length === 0) continue;
 
             if (item.isText) {
-                // DocumentFragment를 이용해 노드 일괄 교체
-                const frag = document.createDocumentFragment();
-                let curIdx = 0;
-
+                // 일치 구간마다 일치 항목 1건을 만든다 (1000개 상한은 조각이 아닌 일치 건수 기준)
+                const accepted = [];
                 for (const interval of nonOverlapping) {
                     if (interval.bar.matches.length >= MAX_MATCHES_PER_BAR) continue;
+                    const match = { type: 'mark', elements: [], bar: interval.bar };
+                    interval.bar.matches.push(match);
+                    accepted.push({ start: interval.start, end: interval.end, match: match });
+                }
+                if (accepted.length === 0) continue;
 
-                    // 매칭 이전 일반 텍스트 노드 추가
-                    if (interval.start > curIdx) {
-                        frag.appendChild(document.createTextNode(text.substring(curIdx, interval.start)));
+                // 연결 문자열 기준 일치 구간을 원래 텍스트 노드별로 나누어 <mark> 조각으로 교체 (<wbr>는 유지)
+                let nodeStart = 0;
+                for (const textNode of item.nodes) {
+                    const nodeText = textNode.nodeValue;
+                    const nodeEnd = nodeStart + nodeText.length;
+                    const frag = document.createDocumentFragment();
+                    let curIdx = 0;
+                    let touched = false;
+
+                    for (const iv of accepted) {
+                        if (iv.end <= nodeStart || iv.start >= nodeEnd) continue;
+                        const start = Math.max(iv.start, nodeStart) - nodeStart;
+                        const end = Math.min(iv.end, nodeEnd) - nodeStart;
+
+                        // 매칭 이전 일반 텍스트 노드 추가
+                        if (start > curIdx) {
+                            frag.appendChild(document.createTextNode(nodeText.substring(curIdx, start)));
+                        }
+
+                        // 하이라이트 mark 엘리먼트 생성 및 cssText 1회 일괄 할당
+                        const bar = iv.match.bar;
+                        const mark = document.createElement('mark');
+                        mark.className = 'search-ext-highlight';
+                        mark.dataset.barId = String(bar.id);
+                        mark.textContent = nodeText.substring(start, end);
+                        mark.style.cssText = `background-color:${bar.colorConfig.highlight};color:${bar.colorConfig.text};`;
+
+                        frag.appendChild(mark);
+                        iv.match.elements.push(mark);
+                        curIdx = end;
+                        touched = true;
                     }
 
-                    // 하이라이트 mark 엘리먼트 생성 및 cssText 1회 일괄 할당
-                    const mark = document.createElement('mark');
-                    mark.className = 'search-ext-highlight';
-                    mark.dataset.barId = String(interval.bar.id);
-                    mark.textContent = text.substring(interval.start, interval.end);
-                    mark.style.cssText = `background-color:${interval.bar.colorConfig.highlight};color:${interval.bar.colorConfig.text};`;
-
-                    frag.appendChild(mark);
-                    interval.bar.matches.push({
-                        type: 'mark',
-                        element: mark,
-                        bar: interval.bar
-                    });
-
-                    curIdx = interval.end;
-                }
-
-                // 마지막 잔여 텍스트 노드 추가
-                if (curIdx < text.length) {
-                    frag.appendChild(document.createTextNode(text.substring(curIdx)));
-                }
-
-                const parent = item.node.parentNode;
-                if (parent) {
-                    parent.replaceChild(frag, item.node);
+                    if (touched) {
+                        // 마지막 잔여 텍스트 노드 추가
+                        if (curIdx < nodeText.length) {
+                            frag.appendChild(document.createTextNode(nodeText.substring(curIdx)));
+                        }
+                        const parent = textNode.parentNode;
+                        if (parent) {
+                            parent.replaceChild(frag, textNode);
+                        }
+                    }
+                    nodeStart = nodeEnd;
                 }
             } else {
                 // INPUT / TEXTAREA 요소: 매칭 구간 등록 및 초기 하이라이트 클래스/아웃라인 적용
@@ -2688,18 +2757,20 @@
         bar.matches.forEach((match, i) => {
             const isActive = (i === bar.currentIndex);
             if (match.type === 'mark') {
-                const el = match.element;
-                if (isActive) {
-                    el.classList.add('search-ext-active');
-                    el.style.backgroundColor = bar.colorConfig.active;
-                    el.style.color = bar.colorConfig.activeText;
-                    el.style.outline = `2px solid ${bar.colorConfig.activeOutline}`;
-                } else {
-                    el.classList.remove('search-ext-active');
-                    el.style.backgroundColor = bar.colorConfig.highlight;
-                    el.style.color = bar.colorConfig.text;
-                    el.style.outline = 'none';
-                }
+                // <wbr>로 나뉜 일치 항목은 여러 조각이므로 모든 조각에 동일한 상태를 적용
+                match.elements.forEach(el => {
+                    if (isActive) {
+                        el.classList.add('search-ext-active');
+                        el.style.backgroundColor = bar.colorConfig.active;
+                        el.style.color = bar.colorConfig.activeText;
+                        el.style.outline = `2px solid ${bar.colorConfig.activeOutline}`;
+                    } else {
+                        el.classList.remove('search-ext-active');
+                        el.style.backgroundColor = bar.colorConfig.highlight;
+                        el.style.color = bar.colorConfig.text;
+                        el.style.outline = 'none';
+                    }
+                });
             } else if (match.type === 'input') {
                 const el = match.element;
                 if (!inputMatchesMap.has(el)) {
@@ -2760,7 +2831,7 @@
         const mark = target.closest ? target.closest('mark.search-ext-highlight') : null;
         if (mark) {
             hitBar = bars.find(b => String(b.id) === mark.dataset.barId) || null;
-            if (hitBar) hitIndex = hitBar.matches.findIndex(m => m.element === mark);
+            if (hitBar) hitIndex = hitBar.matches.findIndex(m => m.type === 'mark' && m.elements.includes(mark));
         } else if (isSearchableInputElement(target) && !target.classList.contains('search-input')) {
             let caret = -1;
             try { caret = target.selectionStart; } catch (err) {}
@@ -2804,7 +2875,7 @@
         if (bar.currentIndex < 0 || bar.currentIndex >= bar.matches.length) return;
         const match = bar.matches[bar.currentIndex];
         if (!match) return;
-        const target = match.element;
+        const target = getMatchAnchor(match);
         if (!target) return;
 
         // 접힌 <details> 내부에 위치한 경우 상위 요소를 모두 펼쳐야 화면에 노출됨

@@ -81,7 +81,8 @@
         showDashboard: false,
         defaultBarCount: 2,
         lastBarsState: null,
-        ignoreDelimiters: '-'
+        ignoreDelimiters: '-',
+        textSelectGesture: true
     };
 
     // UI 인스턴스 및 런타임 제어 상태 변수
@@ -214,7 +215,8 @@
             'showDashboard',
             'defaultBarCount',
             'lastBarsState',
-            'ignoreDelimiters'
+            'ignoreDelimiters',
+            'textSelectGesture'
         ], (result) => {
             config._loaded = true;
             if (chrome.runtime.lastError) {
@@ -243,6 +245,7 @@
             if (typeof result.defaultBarCount === 'number') config.defaultBarCount = result.defaultBarCount;
             if (Array.isArray(result.lastBarsState)) config.lastBarsState = result.lastBarsState;
             if (typeof result.ignoreDelimiters === 'string') config.ignoreDelimiters = result.ignoreDelimiters;
+            if (typeof result.textSelectGesture === 'boolean') config.textSelectGesture = result.textSelectGesture;
 
             updateDashboardVisibility();
             if (callback) callback();
@@ -302,7 +305,6 @@
                     renderBookmarks();
                 }
             }
-            return;
         }
 
         // 로컬 환경설정 변경 사항 반영
@@ -327,6 +329,7 @@
         if (changes.defaultBarCount) config.defaultBarCount = changes.defaultBarCount.newValue;
         if (changes.lastBarsState) config.lastBarsState = changes.lastBarsState.newValue;
         if (changes.ignoreDelimiters) config.ignoreDelimiters = changes.ignoreDelimiters.newValue;
+        if (changes.textSelectGesture) config.textSelectGesture = changes.textSelectGesture.newValue === true;
     });
 
 // ## 단계 250: 확장 프로그램 버전 및 패키지 로드 시각 관리
@@ -414,105 +417,96 @@
         if (chrome.runtime?.id) chrome.storage.local.set({ showDashboard: isVisible });
     }
 
+    //------------------------------------------------------------------------------------------------------
+    // 단축키·검색바·대시보드·설정 항목을 한 화면에 정리한 도움말 대화상자를 연다.
+    // 검색창이 닫혀 있으면 검색바는 숨긴 채 도움말만 표시하고, 닫을 때 원래 상태로 되돌린다.
+    // 입력: 없음
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
     function showHelpDialog() {
         if (!chrome.runtime?.id) return;
+        createUI();
         if (!helpDialog) {
+            const row = (key, desc) => `<li><span class="help-keys">${key}</span><span>${desc}</span></li>`;
+            const kbd = (text) => `<kbd class="help-key">${text}</kbd>`;
             helpDialog = document.createElement('dialog');
             helpDialog.className = 'help-dialog';
             helpDialog.setAttribute('aria-labelledby', 'multiSearchHelpTitle');
             helpDialog.innerHTML = `
+                <button type="button" class="help-close" aria-label="도움말 닫기" title="도움말 닫기 (Ctrl+? / Esc)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </button>
                 <header class="help-header">
                     <h2 id="multiSearchHelpTitle">multi-search 도움말</h2>
-                    <button type="button" class="help-close" aria-label="도움말 닫기" title="도움말 닫기 (Esc)">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                    </button>
-                    <div class="help-tabs" role="tablist" aria-label="도움말 분류">
-                        <button type="button" class="help-tab" id="helpSearchTab" role="tab" aria-selected="true" aria-controls="helpSearchPanel">search bar</button>
-                        <button type="button" class="help-tab" id="helpSettingTab" role="tab" aria-selected="false" aria-controls="helpSettingPanel" tabindex="-1">setting</button>
-                    </div>
+                    <p>여러 검색어를 색상별로 동시에 찾고, 검색바마다 따로 이동하는 페이지 검색 도구입니다</p>
                 </header>
-                <div class="help-body" id="helpSearchPanel" role="tabpanel" aria-labelledby="helpSearchTab" tabindex="0">
-                    <p>여러 검색어를 서로 다른 색상으로 찾고, 각 검색바에서 독립적으로 이동하는 페이지 검색 도구입니다.</p>
-                    <figure class="help-figure">
-                        <div class="help-image-scroll"><img class="help-search-image" alt="multi-search의 대시보드와 두 개의 검색바. 왼쪽부터 패널 토글, 추가, 닫기, 색상, 검색어와 건수, 이전·다음, MatchCase, ByWord, RegExp, 북마크 핀이 배치됩니다." width="730" height="155"></div>
-                        <figcaption>실제 UI 예시. 아래 항목은 검색바의 왼쪽부터 오른쪽 순서입니다.</figcaption>
-                    </figure>
-                    <section aria-labelledby="helpSearchTitle">
-                        <h3 id="helpSearchTitle">검색바 항목</h3>
-                        <ol class="help-items">
-                            <li><strong><span class="help-preview" data-controls=".btn-dashboard-toggle" aria-hidden="true" inert></span>위·아래 화살표: 대시보드</strong><p>첫 검색바 왼쪽에만 표시됩니다. 위 화살표로 열고 아래 화살표로 닫으며, 설정의 dashboard 패널표시와 동기화됩니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".btn-add" aria-hidden="true" inert></span>+: 검색바 추가</strong><p>다른 검색어를 별도의 바에서 검색합니다. 바마다 색상, 일치 옵션, 현재 위치가 독립적입니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".btn-close" aria-hidden="true" inert></span>닫기: 검색바 제거</strong><p>해당 바와 하이라이트를 제거합니다. 마지막 바를 닫으면 전체 검색창이 숨겨집니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".color-badge" aria-hidden="true" inert></span>색상 점: 하이라이트 색상</strong><p>검색어마다 고유 색상을 사용하고 현재 일치는 별도 활성 색상으로 표시합니다. 입력창을 선택하면 해당 검색바가 활성화됩니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".search-label" aria-hidden="true" inert></span>검색어 입력</strong><p>3글자부터 자동 검색합니다. 1~2글자는 Enter로 실행합니다. 페이지 로딩 중에는 검색을 기다립니다. 페이지에서 선택한 짧은 텍스트는 검색창을 열 때 자동 입력됩니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".count-info,.btn-clear" aria-hidden="true" inert></span>일치 건수 / 검색어 지우기</strong><p>현재 일치 위치와 전체 건수를 표시합니다. 입력창 안의 닫기 아이콘은 검색어와 해당 하이라이트를 지웁니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".nav-group" aria-hidden="true" inert></span>왼쪽·오른쪽 화살표: 이전·다음</strong><p>활성 검색어의 일치 위치로 스크롤합니다. 마지막과 처음 사이를 순환하며, 접힌 details 영역은 펼쳐서 보여줍니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".opt-case,.opt-word,.opt-regex" aria-hidden="true" inert></span>검색 옵션</strong><p>MatchCase는 대소문자 구분, ByWord는 단어 단위 일치, RegExp는 정규 표현식 검색입니다. 잘못된 정규식은 입력창 테두리로 표시됩니다.</p></li>
-                            <li><strong><span class="help-preview" data-controls=".btn-bookmark" aria-hidden="true" inert></span>핀: 북마크 저장</strong><p>현재 페이지 URL과 검색어를 저장하고 대시보드를 엽니다. 색상 핀을 누르면 저장한 페이지와 검색어를 불러오며, 핀 아래 닫기 아이콘으로 삭제합니다.</p></li>
-                        </ol>
+                <figure class="help-figure">
+                    <div class="help-image-scroll"><img class="help-search-image" alt="multi-search의 대시보드와 두 개의 검색바" width="731" height="213"></div>
+                    <figcaption class="help-note">
+                        <strong>검색어 입력:</strong> 3글자 이상은 입력하는 즉시 자동 검색됩니다. 1~2글자는 ${kbd('Enter')}를 눌러야 검색됩니다.
+                    </figcaption>
+                </figure>
+                <div class="help-columns">
+                    <section>
+                        <h3>키보드 단축키</h3>
+                        <ul class="help-list">
+                            ${row(kbd('Ctrl+?'), '도움말 열기/닫기<br><small>검색창이 열려 있을 때 (Ctrl+Shift+/)</small>')}
+                            ${row(kbd('Ctrl+F'), '검색창 열기<br><small>설정에서 변경 가능</small>')}
+                            ${row(kbd('Ctrl+Shift+F'), '5초안에 Ctrl+F를 누르면 default 찾기')}
+                            ${row(kbd('F3/Enter'), '검색실행 / 다음일치로 이동')}
+                            ${row(kbd('F4/Shift+F3/Shift+Enter'), '이전일치로 이동')}
+                            ${row(kbd('ESC'), '입력창: 해당 검색바 닫기')}
+                        </ul>
                     </section>
-                    <section aria-labelledby="helpDashboardTitle">
-                        <h3 id="helpDashboardTitle">대시보드 항목</h3>
-                        <dl class="help-details">
-                            <dt><span class="help-preview" data-controls=".extension-version-tag" aria-hidden="true" inert></span>버전 / 도움말</dt><dd>스토어 설치는 확장 버전, 로컬 설치는 패키지 로드 시각을 표시합니다. 클릭하면 이 도움말이 열립니다.</dd>
-                            <dt><span class="help-preview" data-controls=".btn-fast-prev,.btn-thick-prev,.btn-thick-next,.btn-fast-next" aria-hidden="true" inert></span>1단어 / 3단어 선택 확장</dt><dd>선택 범위를 해당 방향으로 1단어 또는 3단어 확장합니다. 선택이 없으면 현재 검색 일치를 기준으로 시작하며, 검색어는 바꾸지 않습니다.</dd>
-                            <dt><span class="help-preview" data-controls=".btn-text-select" aria-hidden="true" inert></span>선택 텍스트 복사</dt><dd>선택한 텍스트 또는 현재 검색 일치를 클립보드에 복사합니다. 성공하면 Copied!가 잠시 표시됩니다.</dd>
-                            <dt><span class="help-preview" data-controls=".btn-pin-clip|.btn-bookmark,.btn-clip-delete|.btn-clear" aria-hidden="true" inert></span>오른쪽 색상 핀</dt><dd>저장된 북마크를 열거나 삭제합니다. 북마크는 다른 페이지에서도 같은 목록을 공유합니다.</dd>
-                        </dl>
+                    <section>
+                        <h3>검색바 항목</h3>
+                        <ul class="help-list">
+                            ${row(kbd('⌃⌄'), '상단 PIN 대시보드 열기/닫기')}
+                            ${row(kbd('+'), '검색바 추가<br><small>바마다 색상·옵션·위치가 독립</small>')}
+                            ${row(kbd('✕'), '검색바 닫기<br><small>마지막 바를 닫으면 전체 닫힘</small>')}
+                            ${row(kbd('‹ ›'), '이전 / 다음 일치로 이동 (순환)')}
+                            ${row(kbd('MatchCase'), '대소문자 구분')}
+                            ${row(kbd('ByWord'), '단어 단위 일치')}
+                            ${row(kbd('RegExp'), '정규 표현식 검색<br><small>잘못된 식은 입력창 테두리로 표시</small>')}
+                            ${row(kbd('PIN'), '현재 URL과 검색어를 북마크로 저장')}
+                        </ul>
                     </section>
-                    <section aria-labelledby="helpKeysTitle">
-                        <h3 id="helpKeysTitle">키보드</h3>
-                        <dl class="help-details">
-                            <dt><kbd>Ctrl + F</kbd> (기본값)</dt><dd>검색창 열기. 확장 설정에서 변경하거나 초기화할 수 있습니다.</dd>
-                            <dt><kbd>Enter</kbd> / <kbd>Shift + Enter</kbd></dt><dd>검색 입력창에서 검색을 실행하거나 다음 / 이전 일치로 이동합니다.</dd>
-                            <dt><kbd>F3</kbd> / <kbd>Shift + F3</kbd> / <kbd>F4</kbd></dt><dd>활성 검색바의 다음 / 이전 / 이전 일치로 이동합니다.</dd>
-                            <dt><kbd>Esc</kbd></dt><dd>검색 입력창에서는 해당 바를 닫고, 페이지에서는 전체 검색창을 닫습니다. 도움말이 열려 있으면 도움말만 닫습니다.</dd>
-                        </dl>
-                    </section>
-                    <section aria-labelledby="helpLimitsTitle">
-                        <h3 id="helpLimitsTitle">검색 범위와 제한</h3>
-                        <p>페이지 본문, 접근 가능한 open Shadow DOM과 동일 출처 iframe을 검색하고, 동적 콘텐츠가 추가되면 다시 검색합니다. 숨겨진 영역과 편집 중인 contenteditable은 제외하며, 바당 최대 1,000개 일치를 표시합니다.</p>
-                        <p>교차 출처 iframe, closed Shadow DOM, 이미지·canvas 안의 글자, Chrome 보호 페이지와 내장 PDF 뷰어는 검색할 수 없습니다. 확장을 다시 로드한 뒤에는 기존 페이지도 새로고침해야 합니다.</p>
-                    </section>
-                </div>
-                <div class="help-body" id="helpSettingPanel" role="tabpanel" aria-labelledby="helpSettingTab" tabindex="0" hidden>
-                    <p>브라우저 툴바의 multi-search 아이콘을 누르면 아래 설정 화면이 열립니다.</p>
-                    <figure class="help-figure">
-                        <img class="help-setting-image" alt="multi-search 설정 화면. 검색창 열기, 검색 호출 단축키, dashboard 패널표시, 기본 검색바 개수, 자동 이동, 무시구분자, 일반·활성 하이라이트 색상과 피드백 연락처가 표시됩니다." width="360" height="347">
-                        <figcaption>기본값으로 캡처한 실제 설정 화면입니다. 아래 라벨은 화면의 각 항목과 대응합니다.</figcaption>
-                    </figure>
-                    <section aria-labelledby="helpSettingItemsTitle">
-                        <h3 id="helpSettingItemsTitle">설정 화면 항목</h3>
-                        <ol class="help-items">
-                            <li><strong><span class="help-setting-label help-setting-action" aria-hidden="true">현재 페이지에서 검색창 열기</span>검색 시작</strong><p>현재 탭에 검색바를 열고 설정 팝업을 닫습니다. Chrome 보호 페이지처럼 확장을 실행할 수 없는 페이지에서는 사용할 수 없습니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">검색 호출 단축키 · Ctrl + F · 변경 · 초기화</span>호출 키 변경</strong><p>변경을 누르고 원하는 키 조합을 입력해 저장합니다. 초기화는 기본 Ctrl + F로 복원합니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">dashboard 패널표시</span>대시보드 표시</strong><p>체크하면 대시보드를 표시합니다. 첫 검색바 왼쪽 위·아래 화살표로 여닫은 상태와 양방향으로 동기화됩니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">기본 검색바 개수 (초기값) · 2 개</span>초기 구성</strong><p>초기 검색바 개수를 1~6개로 지정합니다. 변경하면 이전 검색바 구성은 초기화되어 다음 생성 시 새 개수를 사용합니다. 검색바의 + 버튼으로 더 추가할 수 있습니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">첫 일치 항목 자동 이동 (Auto-Move)</span>자동 스크롤</strong><p>켜면 검색 시 첫 일치 위치로 자동 이동합니다. 끄면 현재 화면 위치를 유지하고 화살표나 단축키로 직접 이동합니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">선택기능 무시구분자 · -</span>단어 선택 확장</strong><p>대시보드에서 단어 선택을 확장할 때 입력한 문자를 구분자로 취급하지 않습니다. 기본 -는 im-him을 하나의 단어로 연결합니다. 검색 옵션의 ByWord와는 별도 설정입니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">1번 검색바 하이라이트 색상 <span class="color-badge" style="background-color: #ffe600"></span><span class="color-badge" style="background-color: #ff8f00"></span></span>일반 / 활성 색상</strong><p>일반 색상은 첫 검색바의 전체 일치 항목, 활성 색상은 현재 선택한 일치 항목에 사용됩니다. 각 색상 칸을 눌러 변경합니다. 다른 검색바는 고유 팔레트를 사용합니다.</p></li>
-                            <li><strong><span class="help-setting-label" aria-hidden="true">Donate &amp; feedback</span>후원 / 피드백</strong><p>설정 화면에 표시된 av9300@gmail.com으로 피드백을 보낼 수 있습니다.</p></li>
-                        </ol>
-                    </section>
-                    <section aria-labelledby="helpSettingsTitle">
-                        <h3 id="helpSettingsTitle">설정과 자동 저장</h3>
-                        <p>확장 아이콘에서 검색창 열기, 호출 단축키, 대시보드 표시, 기본 검색바 개수(1~6), 첫 일치 자동 이동, 단어 확장 시 무시할 구분자(기본 -), 첫 검색바의 일반·활성 하이라이트 색상을 설정합니다. 설정은 즉시 저장됩니다.</p>
-                        <p>마지막 검색바 개수·검색어·일치 옵션을 기억해 다음 실행 시 복원합니다. 기본 바 개수를 변경하면 이전 바 구성은 초기화됩니다. 후원·피드백 연락처는 설정창에 표시됩니다.</p>
+                    <section>
+                        <h3>대시보드 &amp; 텍스트 선택</h3>
+                        <ul class="help-list">
+                            ${row(kbd('Ctrl+Shift+좌클릭'), '클릭한 단어 선택하거나 1단어 왼쪽확장')}
+                            ${row(kbd('Ctrl+Shift+우클릭'), '선택영역을 오른쪽으로 1단어 확장')}
+                            ${row(kbd('Ctrl+Shift+휠'), '선택 범위를 위/아래로 1줄 확장')}
+                            ${row(kbd('« »'), '선택영역을 왼쪽/오른쪽으로 3단어 확장')}
+                            ${row(kbd('‹ ›'), '선택영역을 왼쪽/오른쪽으로 1단어 확장<br><small>선택이 없으면 현재 일치에서 시작</small>')}
+                            ${row(kbd('text select'), '선택한 텍스트 복사')}
+                        </ul>
                     </section>
                 </div>
+                <section class="help-settings">
+                    <h3>설정 메뉴 <small>(툴바의 multi-search 아이콘)</small></h3>
+                    <ul class="help-list help-list-wide">
+                        ${row(kbd('도움말'), '이 도움말 열기')}
+                        ${row(kbd('현재 페이지에서 검색창 열기'), '현재 탭에 검색바를 열기<br><small>Chrome 보호 페이지에서는 사용 불가</small>')}
+                        ${row(kbd('검색 호출 단축키'), '검색단축키 입력<br><small>초기화는 Ctrl+F로 복원</small>')}
+                        ${row(kbd('dashboard 패널표시'), '대시보드 표시 여부<br><small>검색바의 ⌃⌄ 버튼과 동기화</small>')}
+                        ${row(kbd('기본 검색바 개수'), '기본 검색바 개수 (1~6개)<br><small>바꾸면 이전 검색바 구성 초기화</small>')}
+                        ${row(kbd('자동 이동 (Auto-Move)'), '검색 시 첫 일치 위치로 자동 스크롤')}
+                        ${row(kbd('text 선택'), 'Ctrl+Shift+클릭·휠으로 텍스트 선택기능 사용<br><small>off시 ctrl+shift+ 마우스는 동작안함</small>')}
+                        ${row(kbd('선택기능 무시구분자'), '단어 확장 시 구분자로 보지 않을 문자 (기본 -)<br><small>ex: im-him을 1단어로 취급</small>')}
+                        ${row(kbd('하이라이트 색상'), '검색 keyword 색상<br><small>클릭하여 색상변경가능</small>')}
+                        ${row(kbd('저장'), '모든 설정은 즉시저장됨')}
+                    </ul>
+                </section>
+                <section class="help-settings">
+                    <h3>검색 범위와 제한</h3>
+                    <p>페이지 본문, open Shadow DOM, 동일 출처 iframe을 검색하고 동적으로 추가된 내용도 다시 검색합니다. </p>
+                    <p>숨겨진 영역과 편집 중인 contenteditable은 제외하며, 바당 최대 1,000개 일치를 표시합니다.</p>
+                    <p>교차 출처 iframe, closed Shadow DOM, 이미지·canvas 안의 글자, Chrome 보호 페이지와 내장 PDF 뷰어는 검색할 수 없습니다. </p>
+                    <p>확장을 다시 로드한 뒤에는 기존 페이지도 새로고침해야 합니다.</p>
+                </section>
+                <footer class="help-footer">Ctrl+? 또는 ESC 키를 눌러 닫기</footer>
             `;
-            helpDialog.querySelector('.help-setting-image').src = chrome.runtime.getURL('help-setting.png');
-            helpDialog.querySelectorAll('.help-tab').forEach(tab => {
-                tab.addEventListener('click', () => {
-                    helpDialog.querySelectorAll('.help-tab').forEach(otherTab => {
-                        const selected = otherTab === tab;
-                        otherTab.setAttribute('aria-selected', String(selected));
-                        otherTab.tabIndex = selected ? 0 : -1;
-                        helpDialog.querySelector(`#${otherTab.getAttribute('aria-controls')}`).hidden = !selected;
-                    });
-                    helpDialog.scrollTop = 0;
-                });
-            });
             helpDialog.querySelector('.help-search-image').src = chrome.runtime.getURL('help-search-bar.png');
             helpDialog.querySelector('.help-close').addEventListener('click', () => helpDialog.close());
             helpDialog.addEventListener('click', event => {
@@ -521,19 +515,17 @@
                 if (event.clientX < rect.left || event.clientX > rect.right ||
                     event.clientY < rect.top || event.clientY > rect.bottom) helpDialog.close();
             });
+            // 검색창이 닫힌 상태에서 연 도움말이면 닫을 때 호스트를 다시 숨김
+            helpDialog.addEventListener('close', () => {
+                barsContainer.style.display = '';
+                if (!isBarVisible) hostElement.style.setProperty('display', 'none', 'important');
+            });
             shadowRoot.appendChild(helpDialog);
         }
-        helpDialog.querySelectorAll('.help-preview').forEach(preview => {
-            preview.replaceChildren();
-            preview.dataset.controls.split(',').forEach(selectors => {
-                const source = selectors.split('|').map(selector => barsContainer.querySelector(selector)).find(Boolean);
-                if (!source) return;
-                const clone = source.cloneNode(true);
-                clone.removeAttribute('id');
-                clone.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
-                preview.appendChild(clone);
-            });
-        });
+        if (!isBarVisible) {
+            barsContainer.style.display = 'none';
+            hostElement.style.setProperty('display', 'block', 'important');
+        }
         if (!helpDialog.open) helpDialog.showModal();
     }
 
@@ -948,81 +940,36 @@
                 position: fixed;
                 inset: 0;
                 margin: auto;
-                width: min(880px, calc(100vw - 24px));
+                width: min(1000px, calc(100vw - 24px));
                 max-height: calc(100dvh - 32px);
-                padding: 0;
-                border: 1px solid #5b6282;
+                padding: 24px 26px 16px;
+                border: none;
                 border-radius: 8px;
-                background: #20222f;
-                color: #e1e3ea;
+                background: #ffffff;
+                color: #333333;
                 font-family: inherit;
                 font-size: 13px;
-                line-height: 1.6;
-                box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
+                line-height: 1.5;
+                box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
                 overflow: auto;
                 overflow-wrap: anywhere;
             }
             .help-dialog::backdrop {
-                background: rgba(0, 0, 0, 0.55);
-            }
-            .help-header {
-                position: sticky;
-                top: 0;
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                justify-content: space-between;
-                gap: 12px;
-                padding: 14px 20px;
-                background: #2b2d3c;
-                border-bottom: 1px solid #3d4054;
-                z-index: 1;
-            }
-            .help-tabs {
-                display: flex;
-                flex-basis: 100%;
-                gap: 6px;
-            }
-            .help-tab {
-                min-width: 100px;
-                padding: 6px 12px;
-                border: none;
-                border-bottom: 2px solid transparent;
-                background: transparent;
-                color: #aeb3c5;
-                font-family: inherit;
-                font-size: 13px;
-                cursor: pointer;
-            }
-            .help-tab[aria-selected="true"] {
-                border-bottom-color: #38bdf8;
-                color: #ffffff;
-            }
-            .help-tab:hover {
-                background: #383a4c;
-            }
-            .help-tab:focus-visible {
-                outline: 2px solid #38bdf8;
-                outline-offset: -2px;
-            }
-            .help-body[hidden] {
-                display: none;
-            }
-            .help-header h2 {
-                font-size: 18px;
-                font-weight: 600;
+                background: rgba(0, 0, 0, 0.45);
             }
             .help-close {
+                position: absolute;
+                top: 12px;
+                right: 12px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 width: 28px;
                 height: 28px;
-                flex-shrink: 0;
                 border: none;
                 border-radius: 50%;
-                background: #383a4c;
-                color: #d1d4e2;
+                background: #f1f3f4;
+                color: #5f6368;
                 cursor: pointer;
             }
             .help-close:hover {
@@ -1033,27 +980,26 @@
                 width: 16px;
                 height: 16px;
             }
-            .help-body {
-                padding: 18px 20px 24px;
+            .help-header {
+                text-align: center;
             }
-            .help-body section {
-                margin-top: 20px;
-                padding-top: 16px;
-                border-top: 1px solid #3d4054;
+            .help-header h2 {
+                font-size: 20px;
+                font-weight: 700;
+                color: #2e7d32;
             }
-            .help-body h3 {
-                font-size: 15px;
-                color: #38bdf8;
-                margin-bottom: 10px;
-            }
-            .help-body p + p {
-                margin-top: 8px;
+            .help-header p {
+                margin-top: 6px;
+                color: #555555;
             }
             .help-figure {
-                margin-top: 16px;
+                margin-top: 18px;
             }
             .help-image-scroll {
                 overflow-x: auto;
+                border-radius: 8px;
+                background: #1b1c26;
+                padding: 6px;
             }
             .help-search-image {
                 display: block;
@@ -1061,105 +1007,102 @@
                 min-width: 680px;
                 height: auto;
             }
-            .help-setting-image {
-                display: block;
-                width: 360px;
-                max-width: 100%;
-                height: auto;
-                margin: 0 auto;
+            .help-note {
+                margin-top: 10px;
+                padding: 8px 12px;
+                border-left: 3px solid #4caf50;
+                background: #f1f8f1;
+                color: #333333;
             }
-            .help-setting-label {
-                display: inline-flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 4px;
-                max-width: 100%;
-                padding: 3px 6px;
-                border: 1px solid #d3d7db;
-                border-radius: 4px;
-                background: #f6f7f8;
-                color: #20252a;
-                font-size: 11px;
-                font-weight: 500;
+            .help-note strong {
+                color: #2e7d32;
             }
-            .help-setting-action {
-                border-color: #218838;
-                background: #218838;
-                color: #ffffff;
+            .help-columns {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 24px;
+                margin-top: 22px;
             }
-            .help-figure figcaption {
-                margin-top: 8px;
-                color: #aeb3c5;
+            .help-dialog h3 {
+                padding-bottom: 6px;
+                margin-bottom: 10px;
+                border-bottom: 2px solid #4caf50;
+                color: #2e7d32;
+                font-size: 15px;
+                font-weight: 700;
+            }
+            .help-dialog h3 small {
+                color: #777777;
+                font-size: 12px;
+                font-weight: 400;
+            }
+            .help-list {
+                display: grid;
+                grid-template-columns: max-content minmax(0, 1fr);
+                column-gap: 12px;
+                list-style: none;
+                padding: 4px 0;
+                border: 1px solid #dddddd;
+            }
+            .help-list li {
+                display: grid;
+                grid-column: 1 / -1;
+                grid-template-columns: subgrid;
+                align-items: start;
+                padding: 4px 8px;
+            }
+            .help-list small {
+                color: #666666;
                 font-size: 12px;
             }
-            .help-items {
-                padding-left: 24px;
-                display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 14px 28px;
+            .help-list-wide {
+                grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
             }
-            .help-items li::marker {
-                color: #38bdf8;
-                font-weight: 600;
+            .help-list-wide li {
+                grid-column: span 2;
             }
-            .help-items strong, .help-details dt {
+            .help-keys {
                 display: flex;
                 flex-wrap: wrap;
-                align-items: center;
-                gap: 6px 8px;
-            }
-            .help-preview {
-                display: inline-flex;
-                flex-wrap: wrap;
-                align-items: center;
                 gap: 4px;
-                max-width: 100%;
-                pointer-events: none;
-                user-select: none;
             }
-            .help-preview .btn-dashboard-toggle {
-                position: static;
-                transform: none;
-            }
-            .help-preview .btn-clear {
-                visibility: visible;
-            }
-            .help-preview .extension-version-tag {
-                top: 0;
-            }
-            .help-details kbd {
-                padding: 1px 5px;
-                border: 1px solid #5b6282;
-                border-radius: 4px;
-                background: #383a4c;
-                font-family: inherit;
+            .help-key {
+                display: inline-block;
+                padding: 1px 7px;
+                border: 1px solid #4caf50;
+                border-radius: 3px;
+                background: #e8f5e9;
+                color: #1b5e20;
+                font-family: Consolas, "Courier New", monospace;
                 font-size: 12px;
+                font-weight: 700;
+                white-space: nowrap;
             }
-            .help-items p {
-                margin-top: 3px;
-                color: #c0c4d6;
+            .help-settings {
+                margin-top: 22px;
             }
-            .help-details {
-                display: grid;
-                grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
-                gap: 8px 16px;
+            .help-settings p {
+                color: #444444;
             }
-            .help-details dt {
-                font-weight: 600;
+            .help-settings p + p {
+                margin-top: 6px;
             }
-            .help-details dd {
-                color: #c0c4d6;
+            .help-footer {
+                margin-top: 22px;
+                padding-top: 12px;
+                border-top: 1px solid #cccccc;
+                color: #444444;
+                text-align: center;
             }
-            @media (max-width: 600px) {
-                .help-header, .help-body {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                }
-                .help-items, .help-details {
+            @media (max-width: 760px) {
+                .help-columns {
                     grid-template-columns: minmax(0, 1fr);
                 }
-                .help-details dd {
-                    margin-bottom: 8px;
+                .help-list-wide {
+                    grid-template-columns: max-content minmax(0, 1fr);
+                }
+                .help-list-wide li {
+                    grid-column: 1 / -1;
                 }
             }
             .text-select-row {
@@ -1862,22 +1805,18 @@
         if (!sel || sel.rangeCount === 0) return;
 
         const isBack = (direction === 'backward');
-        const range = sel.getRangeAt(0);
-
-        // backward 확장 시 end 고정/start 이동, forward 확장 시 start 고정/end 이동
-        const fixedNode = isBack ? range.endContainer : range.startContainer;
-        const fixedOffset = isBack ? range.endOffset : range.startOffset;
-        const movingNode = isBack ? range.startContainer : range.endContainer;
-        const movingOffset = isBack ? range.startOffset : range.endOffset;
-
-        sel.setBaseAndExtent(fixedNode, fixedOffset, movingNode, movingOffset);
+        const { fixedNode, fixedOffset } = orientSelectionForExtend(sel, isBack);
 
         for (let step = 0; step < wordCount; step++) {
-            let lastLen = sel.toString().length;
+            const lastLen = sel.toString().length;
             sel.modify('extend', direction, 'word');
 
-            // 공백에서 정지된 경우 한 번 더 전진
-            if (sel.toString().length === lastLen) {
+            // 공백에서 정지했거나 공백만 추가된 경우(Windows는 다음 단어 시작까지 이동) 한 번 더 전진
+            const extendedText = sel.toString();
+            const addedText = isBack
+                ? extendedText.slice(0, extendedText.length - lastLen)
+                : extendedText.slice(lastLen);
+            if (!addedText.trim()) {
                 sel.modify('extend', direction, 'word');
             }
             if (sel.toString().length === lastLen) {
@@ -1925,6 +1864,8 @@
                 }
             }
         }
+
+        if (!isBack) trimSelectionTrailingSpace(sel);
     }
 
     // 왼쪽(backward) 단어 단위 확장 래퍼 함수
@@ -1936,6 +1877,161 @@
     function expandSelectionRight(wordCount = 1) {
         expandSelection('forward', wordCount);
     }
+
+    //------------------------------------------------------------------------------------------------------
+    // 확장 방향 쪽 경계가 focus가 되도록 선택 영역의 anchor/focus를 재배치한다.
+    // 입력: sel - Selection 객체
+    //       isBack - true(왼쪽/위쪽 확장) 또는 false(오른쪽/아래쪽 확장)
+    // 출력: { fixedNode, fixedOffset } - 확장 중 고정되는 반대쪽 경계
+    //------------------------------------------------------------------------------------------------------
+    function orientSelectionForExtend(sel, isBack) {
+        const range = sel.getRangeAt(0);
+
+        // backward 확장 시 end 고정/start 이동, forward 확장 시 start 고정/end 이동
+        const fixedNode = isBack ? range.endContainer : range.startContainer;
+        const fixedOffset = isBack ? range.endOffset : range.startOffset;
+        const movingNode = isBack ? range.startContainer : range.endContainer;
+        const movingOffset = isBack ? range.startOffset : range.endOffset;
+
+        sel.setBaseAndExtent(fixedNode, fixedOffset, movingNode, movingOffset);
+        return { fixedNode, fixedOffset };
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 텍스트 선택 영역을 위('backward') 또는 아래('forward')로 1줄 확장한다.
+    // 이동하는 경계는 Shift+방향키처럼 이전/다음 줄의 같은 가로 위치로 간다.
+    // 입력: direction - 'backward'(위) 또는 'forward'(아래)
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function expandSelectionByLine(direction) {
+        const sel = getOrInitSelection();
+        if (!sel || sel.rangeCount === 0) return;
+
+        orientSelectionForExtend(sel, direction === 'backward');
+        sel.modify('extend', direction, 'line');
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 화면 좌표 위치의 단어 1개를 선택한다. 링크 안의 텍스트도 선택한다.
+    // 입력: x, y - 뷰포트 기준 클릭 좌표
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function selectWordAtPoint(x, y) {
+        const caret = document.caretRangeFromPoint(x, y);
+        if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return;
+        const sel = window.getSelection();
+        if (!sel) return;
+
+        // 단어 첫 글자 위를 눌렀을 때 이전 단어로 넘어가지 않도록 1글자 전진 후 단어 시작으로 이동
+        sel.collapse(caret.startContainer, caret.startOffset);
+        sel.modify('move', 'forward', 'character');
+        sel.modify('move', 'backward', 'word');
+        sel.modify('extend', 'forward', 'word');
+
+        trimSelectionTrailingSpace(sel);
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Windows 단어 이동이 함께 선택한 끝 공백을 선택 영역에서 제외한다. focus가 끝 쪽에 있어야 한다.
+    // 입력: sel - Selection 객체
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function trimSelectionTrailingSpace(sel) {
+        let text = sel.toString();
+        while (/\s$/.test(text)) {
+            sel.modify('extend', 'backward', 'character');
+            const trimmed = sel.toString();
+            if (trimmed.length >= text.length) break;
+            text = trimmed;
+        }
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 화면 좌표가 현재 텍스트 선택 영역 위에 있는지 확인한다.
+    // 입력: sel - Selection 객체, x, y - 뷰포트 기준 좌표
+    // 출력: true(선택 영역 안) 또는 false
+    //------------------------------------------------------------------------------------------------------
+    function isPointInSelection(sel, x, y) {
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+        for (const r of sel.getRangeAt(0).getClientRects()) {
+            if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+        }
+        return false;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 'text 선택 (shift+ctrl+leftclick)' 옵션이 켜져 있고 Ctrl+Shift만 눌린 페이지 본문 이벤트인지 확인한다.
+    // 검색 UI, 입력창, 편집 가능 영역은 제외한다.
+    // 입력: e - MouseEvent 또는 WheelEvent
+    // 출력: true(선택 제스처) 또는 false
+    //------------------------------------------------------------------------------------------------------
+    function isTextSelectGesture(e) {
+        if (config.textSelectGesture !== true) return false;
+        if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return false;
+        const target = e.target;
+        if (!(target instanceof Element)) return false;
+        if (hostElement && hostElement.contains(target)) return false;
+        return !target.closest('input, textarea, select') && !target.isContentEditable;
+    }
+
+    // 제스처 이벤트의 브라우저 기본 동작(링크 열기, 메뉴, 확대/축소)과 페이지 핸들러 전달을 차단
+    function blockGestureEvent(e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    // Ctrl+Shift+왼쪽 클릭: 선택 영역 안이면 왼쪽으로 1단어 확장, 밖이면 클릭 위치 단어 새로 선택
+    // Ctrl+Shift+오른쪽 버튼 mousedown은 선택 변경만 막고, 확장은 contextmenu에서 처리
+    window.addEventListener('mousedown', (e) => {
+        if ((e.button !== 0 && e.button !== 2) || !isTextSelectGesture(e)) return;
+        blockGestureEvent(e);
+        if (e.button !== 0) return;
+
+        if (isPointInSelection(window.getSelection(), e.clientX, e.clientY)) {
+            expandSelectionLeft(1);
+        } else {
+            selectWordAtPoint(e.clientX, e.clientY);
+        }
+    }, true);
+
+    // Ctrl+Shift+왼쪽 클릭의 링크 새 탭 열기 차단
+    window.addEventListener('click', (e) => {
+        if (e.button === 0 && isTextSelectGesture(e)) blockGestureEvent(e);
+    }, true);
+
+    // Ctrl+Shift+오른쪽 클릭: 컨텍스트 메뉴 대신 오른쪽으로 1단어 확장
+    window.addEventListener('contextmenu', (e) => {
+        if (!isTextSelectGesture(e)) return;
+        blockGestureEvent(e);
+        expandSelectionRight(1);
+    }, true);
+
+    // Ctrl+Shift+휠: 확대/축소 대신 위/아래로 1줄 확장
+    // 터치패드는 작은 delta를 연속 전달하므로 누적값이 기준을 넘을 때만 이벤트당 1줄 확장
+    const GESTURE_WHEEL_STEP = 100;
+    let gestureWheelDelta = 0;
+    let gestureWheelTime = 0;
+    window.addEventListener('wheel', (e) => {
+        if (!isTextSelectGesture(e)) return;
+        blockGestureEvent(e);
+
+        // Shift가 눌리면 Chrome이 세로 휠을 가로(deltaX)로 바꿔 전달하므로 0이 아닌 쪽을 사용
+        let delta = e.deltaY || e.deltaX;
+        if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 40;
+        else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= window.innerHeight;
+
+        // 방향이 바뀌거나 300ms 이상 멈춘 뒤에는 누적값 초기화
+        if (e.timeStamp - gestureWheelTime > 300 || Math.sign(delta) !== Math.sign(gestureWheelDelta)) {
+            gestureWheelDelta = 0;
+        }
+        gestureWheelTime = e.timeStamp;
+        gestureWheelDelta += delta;
+
+        if (Math.abs(gestureWheelDelta) >= GESTURE_WHEEL_STEP) {
+            expandSelectionByLine(gestureWheelDelta < 0 ? 'backward' : 'forward');
+            gestureWheelDelta = 0;
+        }
+    }, { capture: true, passive: false });
 
     //------------------------------------------------------------------------------------------------------
     // 현재 선택된 텍스트(또는 활성 검색어)를 클립보드로 복사하고 버튼에 시각적 피드백을 제공한다.
@@ -2077,7 +2173,8 @@
                     firstBar.ui.input.select();
                 }
 
-                performAllSearches();
+                // 검색바를 먼저 화면에 그린 뒤 복원된 검색어로 전체 검색 (긴 페이지에서 첫 표시 지연 방지)
+                requestAnimationFrame(() => setTimeout(() => performAllSearches(), 0));
             } else {
                 // 이미 검색바가 열려있다면 활성 바에 포커스
                 const targetBar = activeBar || bars[0];
@@ -3042,6 +3139,71 @@
         return keyMatch && ctrlMatch && altMatch && shiftMatch && metaMatch;
     }
 
+    // 호출 키가 Ctrl+F일 때 Ctrl+Shift+F를 누르면 이후 Ctrl+F 1회를 브라우저 기본 찾기로 전달
+    // (확장 API로는 기본 찾기 창을 직접 열 수 없으므로 다음 Ctrl+F를 가로채지 않는 방식 사용)
+    const NATIVE_FIND_ARM_SHORTCUT = { ctrl: true, alt: false, shift: true, meta: false, key: 'f' };
+    const NATIVE_FIND_PASS_MS = 5000;
+    let nativeFindPassUntil = 0;
+    let nativeFindNotice = null;
+    let nativeFindNoticeTimer = null;
+
+    //------------------------------------------------------------------------------------------------------
+    // Ctrl+Shift+F(기본 찾기 예약)와 예약 후 Ctrl+F(기본 찾기 통과)를 처리한다.
+    // 입력: e - KeyboardEvent 객체
+    // 출력: true(이 함수가 처리함, 호출부는 즉시 종료) 또는 false
+    //------------------------------------------------------------------------------------------------------
+    function handleNativeFindKeys(e) {
+        const shortcut = config.shortcut;
+        const isCtrlF = shortcut && shortcut.ctrl && !shortcut.alt && !shortcut.shift && !shortcut.meta &&
+            (shortcut.key || 'f').toLowerCase() === 'f';
+        if (!isCtrlF) return false;
+
+        if (matchesShortcut(e, NATIVE_FIND_ARM_SHORTCUT)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            nativeFindPassUntil = performance.now() + NATIVE_FIND_PASS_MS;
+            showNativeFindNotice();
+            return true;
+        }
+
+        if (nativeFindPassUntil && matchesShortcut(e, shortcut)) {
+            const armed = performance.now() < nativeFindPassUntil;
+            nativeFindPassUntil = 0;
+            hideNativeFindNotice();
+            // 예약 시간 안이면 기본 동작을 막지 않고 브라우저 기본 찾기로 넘김
+            return armed;
+        }
+        return false;
+    }
+
+    // 기본 찾기 예약 안내를 화면 상단에 잠시 표시 (검색창 UI와 별도의 독립 Shadow DOM)
+    function showNativeFindNotice() {
+        if (!nativeFindNotice) {
+            nativeFindNotice = document.createElement('div');
+            nativeFindNotice.style.setProperty('all', 'initial', 'important');
+            nativeFindNotice.attachShadow({ mode: 'open' }).innerHTML = `
+                <style>
+                    div {
+                        position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+                        z-index: 2147483647; padding: 8px 14px; border-radius: 6px;
+                        border: 1px solid #5b6282; background: #20222f; color: #e1e3ea;
+                        font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+                    }
+                </style>
+                <div> 5초안에 다시 한번 Ctrl+F를 누르면 브라우저 기본찾기가 열립니다 </div>`;
+        }
+        (document.body || document.documentElement).appendChild(nativeFindNotice);
+        clearTimeout(nativeFindNoticeTimer);
+        nativeFindNoticeTimer = setTimeout(hideNativeFindNotice, NATIVE_FIND_PASS_MS);
+    }
+
+    function hideNativeFindNotice() {
+        clearTimeout(nativeFindNoticeTimer);
+        nativeFindNoticeTimer = null;
+        if (nativeFindNotice) nativeFindNotice.remove();
+    }
+
     function getSearchBarFromKeyEvent(e) {
         const input = e.composedPath().find(node =>
             node instanceof HTMLInputElement && node.classList.contains('search-input')
@@ -3111,28 +3273,41 @@
         }, true);
     });
 
+    // Ctrl+? (= Ctrl+Shift+/, 키보드 배열에 따라 Ctrl+/ 포함) 도움말 단축키 판별
+    function isHelpShortcut(e) {
+        return e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '?' || e.code === 'Slash');
+    }
+
     // 웹페이지 전역 키보드 단축키 및 F3/F4 탐색 이벤트 리스너
     window.addEventListener('keydown', (e) => {
         if (helpDialog?.open) {
-            if (e.key === 'Escape') {
+            // 도움말은 Ctrl+? 또는 Esc로 닫기
+            if (e.key === 'Escape' || isHelpShortcut(e)) {
                 e.preventDefault();
                 helpDialog.close();
-            }
-            const helpTab = e.composedPath().find(node => node instanceof HTMLElement && node.classList.contains('help-tab'));
-            if (helpTab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
-                e.preventDefault();
-                const tabs = [...helpDialog.querySelectorAll('.help-tab')];
-                const index = tabs.indexOf(helpTab);
-                const nextIndex = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 :
-                    (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-                tabs[nextIndex].click();
-                tabs[nextIndex].focus();
             }
             e.stopImmediatePropagation();
             return;
         }
+        if (handleNativeFindKeys(e)) return;
+
+        // 검색창이 열려 있을 때 Ctrl+?: 도움말 표시 (입력창 포커스 여부와 무관)
+        if (isBarVisible && isHelpShortcut(e)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            showHelpDialog();
+            return;
+        }
+
         const inputBar = getSearchBarFromKeyEvent(e);
         if (inputBar) {
+            // 검색 입력창에 포커스가 있어도 호출 단축키는 브라우저 기본 찾기 창 대신 검색바로 처리
+            if (matchesShortcut(e, config.shortcut)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showSearchBar();
+                return;
+            }
             handleSearchInputKeydown(e, inputBar);
             e.stopImmediatePropagation();
             return;
@@ -3177,10 +3352,15 @@
 
 // ## 단계 990: 외부 메시지 수신, 탭 활성화 감지 및 초기화
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    // 팝업 또는 백그라운드로부터 전달되는 OPEN_SEARCH 메시지 처리
+    // 팝업 또는 백그라운드로부터 전달되는 OPEN_SEARCH / SHOW_HELP 메시지 처리
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (request && request.type === 'OPEN_SEARCH') {
             showSearchBar();
+            sendResponse({ success: true });
+            return true;
+        }
+        if (request && request.type === 'SHOW_HELP') {
+            showHelpDialog();
             sendResponse({ success: true });
             return true;
         }

@@ -12,7 +12,8 @@ const DEFAULT_CONFIG = {
     defaultBarCount: 2,
     highlightColor: '#ffe600',
     activeHighlightColor: '#ff8f00',
-    ignoreDelimiters: '-'
+    ignoreDelimiters: '-',
+    textSelectGesture: true
 };
 
 let currentShortcut = { ...DEFAULT_CONFIG.shortcut };
@@ -64,16 +65,73 @@ function isRestrictedUrl(url) {
     return false;
 }
 
+//----------------------------------------------------------------------------------------------------------
+// 활성 탭의 content script로 메시지를 보내고, 아직 주입되지 않았으면 주입 후 재전송한 뒤 팝업을 닫는다.
+// 입력: type - 'OPEN_SEARCH'(검색창 열기) 또는 'SHOW_HELP'(도움말 표시)
+//       failMessage - 실패 시 토스트 문구
+// 출력: 없음
+//----------------------------------------------------------------------------------------------------------
+async function sendToActiveTab(type, failMessage) {
+    try {
+        // 현재 활성화된 탭 조회
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab || !tab.id) return;
+
+        // 시스템 페이지 여부 검사
+        if (isRestrictedUrl(tab.url)) {
+            showToast('시스템 페이지에서는 실행할 수 없습니다.');
+            return;
+        }
+
+        // 활성 탭의 content script로 메시지 전송
+        chrome.tabs.sendMessage(tab.id, { type }, async (response) => {
+            const err = chrome.runtime.lastError;
+            if (!err && response?.success) {
+                window.close();
+                return;
+            }
+
+            // 기존 탭에 content script가 아직 주입되지 않은 경우 동적 삽입 후 재시도
+            try {
+                if (chrome.scripting) {
+                    await chrome.scripting.insertCSS({
+                        target: { tabId: tab.id },
+                        files: ['content.css']
+                    }).catch(() => {});
+
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        files: ['content.js']
+                    });
+
+                    chrome.tabs.sendMessage(tab.id, { type }, () => {
+                        void chrome.runtime.lastError;
+                        window.close();
+                    });
+                } else {
+                    showToast('페이지 새로고침(F5) 후 다시 시도해 주세요.');
+                }
+            } catch (injectErr) {
+                showToast(failMessage);
+            }
+        });
+    } catch (e) {
+        showToast(failMessage);
+    }
+}
+
 // ## 단계 200: DOM 로드 및 설정값 초기화 / 이벤트 바인딩
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 document.addEventListener('DOMContentLoaded', () => {
     const openSearchBtn = document.getElementById('openSearchBtn');
+    const openHelpBtn = document.getElementById('openHelpBtn');
     const shortcutDisplay = document.getElementById('shortcutDisplay');
     const recordShortcutBtn = document.getElementById('recordShortcutBtn');
     const resetShortcutBtn = document.getElementById('resetShortcutBtn');
     const defaultBarCountInput = document.getElementById('defaultBarCount');
     const showDashboardToggle = document.getElementById('showDashboardToggle');
     const autoMoveToggle = document.getElementById('autoMoveToggle');
+    const textSelectGestureToggle = document.getElementById('textSelectGestureToggle');
     const ignoreDelimitersInput = document.getElementById('ignoreDelimiters');
     const highlightColorInput = document.getElementById('highlightColor');
     const activeHighlightColorInput = document.getElementById('activeHighlightColor');
@@ -92,7 +150,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'defaultBarCount',
         'highlightColor',
         'activeHighlightColor',
-        'ignoreDelimiters'
+        'ignoreDelimiters',
+        'textSelectGesture'
     ], (result) => {
         // 단축키 설정 복원
         if (result.shortcut) {
@@ -111,6 +170,11 @@ document.addEventListener('DOMContentLoaded', () => {
             ? result.autoMove
             : DEFAULT_CONFIG.autoMove;
 
+        // text 선택 (shift+ctrl+leftclick) 옵션 복원 (기본값: 켜짐)
+        textSelectGestureToggle.checked = (typeof result.textSelectGesture === 'boolean')
+            ? result.textSelectGesture
+            : DEFAULT_CONFIG.textSelectGesture;
+
         // 선택기능 무시구분자 복원 (기본값: '-')
         ignoreDelimitersInput.value = (typeof result.ignoreDelimiters === 'string')
             ? result.ignoreDelimiters
@@ -121,55 +185,15 @@ document.addEventListener('DOMContentLoaded', () => {
         activeHighlightColorInput.value = result.activeHighlightColor || DEFAULT_CONFIG.activeHighlightColor;
     });
 
-// ## 단계 210: 검색창 열기 액션 처리
+// ## 단계 210: 검색창 열기 및 도움말 액션 처리
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    openSearchBtn.addEventListener('click', async () => {
-        try {
-            // 현재 활성화된 탭 조회
-            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-            if (!tab || !tab.id) return;
+    openSearchBtn.addEventListener('click', () => {
+        sendToActiveTab('OPEN_SEARCH', '페이지에 검색창을 열 수 없습니다.');
+    });
 
-            // 시스템 페이지 여부 검사
-            if (isRestrictedUrl(tab.url)) {
-                showToast('시스템 페이지에서는 검색을 실행할 수 없습니다.');
-                return;
-            }
-
-            // 활성 탭의 content script로 검색창 열기 메시지 전송
-            chrome.tabs.sendMessage(tab.id, { type: 'OPEN_SEARCH' }, async (response) => {
-                const err = chrome.runtime.lastError;
-                if (!err && response?.success) {
-                    window.close();
-                    return;
-                }
-
-                // 기존 탭에 content script가 아직 주입되지 않은 경우 동적 삽입 후 재시도
-                try {
-                    if (chrome.scripting) {
-                        await chrome.scripting.insertCSS({
-                            target: { tabId: tab.id },
-                            files: ['content.css']
-                        }).catch(() => {});
-
-                        await chrome.scripting.executeScript({
-                            target: { tabId: tab.id },
-                            files: ['content.js']
-                        });
-
-                        chrome.tabs.sendMessage(tab.id, { type: 'OPEN_SEARCH' }, () => {
-                            void chrome.runtime.lastError;
-                            window.close();
-                        });
-                    } else {
-                        showToast('페이지 새로고침(F5) 후 다시 시도해 주세요.');
-                    }
-                } catch (injectErr) {
-                    showToast('페이지에 검색창을 열 수 없습니다.');
-                }
-            });
-        } catch (e) {
-            showToast('검색창 열기에 실패했습니다.');
-        }
+    // 도움말 버튼: 현재 페이지에 도움말 표시
+    openHelpBtn.addEventListener('click', () => {
+        sendToActiveTab('SHOW_HELP', '페이지에 도움말을 열 수 없습니다.');
     });
 
 // ## 단계 220: 단축키 녹음 및 초기화 이벤트
@@ -258,6 +282,13 @@ document.addEventListener('DOMContentLoaded', () => {
     autoMoveToggle.addEventListener('change', () => {
         chrome.storage.local.set({ autoMove: autoMoveToggle.checked }, () => {
             showToast('자동 이동 설정이 저장되었습니다.');
+        });
+    });
+
+    // text 선택 (shift+ctrl+leftclick) 토글 변경
+    textSelectGestureToggle.addEventListener('change', () => {
+        chrome.storage.local.set({ textSelectGesture: textSelectGestureToggle.checked }, () => {
+            showToast('text 선택 설정이 저장되었습니다.');
         });
     });
 

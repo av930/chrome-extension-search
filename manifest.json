@@ -24,8 +24,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "help-search-bar.png",
-        "help-setting.png"
+        "help-search-bar.png"
       ],
       "matches": [
         "<all_urls>"

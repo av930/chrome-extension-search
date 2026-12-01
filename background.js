@@ -27,7 +27,8 @@ const USER_SETTING_KEYS = [
     'activeHighlightColor',
     'defaultBarCount',
     'lastBarsState',
-    'ignoreDelimiters'
+    'ignoreDelimiters',
+    'textSelectGesture'
 ];
 const LEGACY_SYNC_CLEANUP_KEY = 'legacySyncCleanupComplete';
 
@@ -42,6 +43,7 @@ function initializeLocalSettings() {
         if (!result.activeHighlightColor) defaults.activeHighlightColor = '#ff8f00';
         if (typeof result.defaultBarCount !== 'number') defaults.defaultBarCount = 2;
         if (typeof result.ignoreDelimiters !== 'string') defaults.ignoreDelimiters = '-';
+        if (typeof result.textSelectGesture !== 'boolean') defaults.textSelectGesture = true;
 
         if (Object.keys(defaults).length > 0) chrome.storage.local.set(defaults);
     });

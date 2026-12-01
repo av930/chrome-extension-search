@@ -35,6 +35,10 @@ body {
     font-weight: 600;
 }
 
+.help-btn {
+    margin-left: auto;
+}
+
 .main-action {
     margin-top: 2px;
 }

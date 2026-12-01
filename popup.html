@@ -11,6 +11,7 @@
         <header class="header">
             <img src="icon48.png" alt="multi-search" class="logo">
             <h1 class="title">multi-search</h1>
+            <button type="button" id="openHelpBtn" class="btn btn-sm btn-outline help-btn" title="현재 페이지에 도움말 표시">도움말</button>
         </header>
 
         <div class="main-action">
@@ -59,6 +60,14 @@
                 <label class="switch-row">
                     <span class="setting-label">첫 일치 항목 자동 이동 (Auto-Move)</span>
                     <input type="checkbox" id="autoMoveToggle" class="toggle-checkbox">
+                </label>
+            </div>
+
+            <!-- text 선택 제스처 -->
+            <div class="setting-item">
+                <label class="switch-row">
+                    <span class="setting-label" title="Ctrl+Shift+왼쪽 클릭: 단어 선택/왼쪽 확장, Ctrl+Shift+오른쪽 클릭: 오른쪽 확장, Ctrl+Shift+휠: 위/아래 줄 확장">text 선택 (shift+ctrl+leftclick)</span>
+                    <input type="checkbox" id="textSelectGestureToggle" class="toggle-checkbox">
                 </label>
             </div>
 

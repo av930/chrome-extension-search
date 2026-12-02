@@ -41,7 +41,7 @@
 4. **다양한 웹 콘텐츠 호환 검색 (Wide Content Coverage)**
    - **Shadow DOM(Web Components) 탐색**: 일반 `TreeWalker`로는 접근 불가한 open 모드 Shadow Root 내부까지 재귀 순회하여, 커스텀 엘리먼트 기반의 최신 웹앱 텍스트도 정상 검색
    - **동일 출처 iframe 탐색**: 페이지에 포함된 same-origin `<iframe>`/`<frame>` 문서 내부 텍스트까지 검색 및 하이라이트 (최대 12단계 중첩)
-   - **`<wbr>` 분할 문자열 연결 검색**: Jenkins처럼 긴 문자열을 `honda<wbr>_28<wbr>.5my...` 형태로 나눈 페이지에서도 화면에 이어 보이는 전체 문자열로 검색 (`MatchCase`, `ByWord`, `RegExp` 모두 적용). 원본 `<wbr>`는 유지하고 일치 구간만 조각별로 하이라이트하며, 조각들은 일치 1건으로 집계·이동·선택. 표 셀 등 다른 요소 경계는 연결하지 않음
+   - **인라인 경계 분할 문자열 연결 검색**: Jenkins의 `honda<wbr>_28<wbr>.5my...`, CodeMirror 구문 강조의 `<span>/05_MY28.5_N</span><span>-Box</span>`처럼 인라인 요소로 나뉜 문자열도 화면에 이어 보이는 그대로 검색 (`MatchCase`, `ByWord`, `RegExp` 모두 적용). `<wbr>`와 computed `display`가 `inline`/`contents`인 보이는 요소만 연결하고, 사이의 공백 전용 노드도 포함. block/inline-block/flex/table 계열, `<br>`·`<img>`·`<input>` 등 대체 요소, 숨김 요소, `<script>`·`<select>` 같은 검색 제외 요소 경계는 연결하지 않음. 원본 DOM 구조는 유지하고 일치 구간만 조각별로 하이라이트하며, 조각들은 일치 1건으로 집계·이동·선택
    - **동적 콘텐츠 자동 재검색**: `MutationObserver`로 SPA 라우팅, 무한 스크롤, AJAX 지연 로딩으로 새로 추가된 텍스트를 감지해 400ms 디바운스 후 현재 검색어를 자동 재적용
    - **숨김 텍스트 제외**: `display:none` / `visibility:hidden` 영역의 텍스트는 이동이 불가능하므로 일치 건수에서 제외하여 카운트 정확도 확보
    - **접힌 `<details>` 자동 펼침**: 접혀 있는 아코디언 내부의 일치 항목으로 이동 시 상위 `<details>` 요소를 자동으로 열어 화면에 노출

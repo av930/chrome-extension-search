@@ -1762,7 +1762,7 @@
             const anchor = getMatchAnchor(activeMatch);
             if (anchor && anchor.isConnected) {
                 if (activeMatch.type === 'mark') {
-                    // <wbr>로 나뉜 조각 전체(첫 조각 시작 ~ 마지막 조각 끝)를 선택
+                    // 인라인 경계로 나뉜 조각 전체(첫 조각 시작 ~ 마지막 조각 끝)를 선택
                     const range = document.createRange();
                     range.setStartBefore(activeMatch.elements[0]);
                     range.setEndAfter(activeMatch.elements[activeMatch.elements.length - 1]);
@@ -2422,17 +2422,76 @@
     }
 
     //------------------------------------------------------------------------------------------------------
-    // 텍스트 노드 바로 앞이 <wbr>(줄바꿈 허용 위치)이고, 그 앞이 텍스트 노드이면 그 텍스트 노드를 반환한다.
-    // Jenkins 등은 긴 문자열을 honda<wbr>_28<wbr>.5my처럼 여러 텍스트 노드로 나누므로,
-    // 화면에 이어 보이는 문자열을 하나로 검색하기 위해 연결 대상을 판별한다. (연속된 <wbr>도 허용)
-    // 입력: node - 검사할 텍스트 노드
-    // 출력: <wbr>로만 분리된 직전 텍스트 노드 또는 null
+    // 인라인 경계 판정에서 끊어야 하는 요소 (computed display가 inline이어도 독립된 상자로 렌더링되거나
+    // 검색 제외 대상이어서 앞뒤 글자가 화면상 하나의 문자열로 이어지지 않음)
+    const INLINE_BREAK_TAGS = new Set([
+        'BR', 'IMG', 'INPUT', 'SELECT', 'OPTION', 'TEXTAREA', 'BUTTON', 'IFRAME', 'FRAME', 'OBJECT',
+        'EMBED', 'VIDEO', 'AUDIO', 'CANVAS', 'PICTURE', 'METER', 'PROGRESS', 'SCRIPT', 'STYLE',
+        'NOSCRIPT', 'TEMPLATE'
+    ]);
+
     //------------------------------------------------------------------------------------------------------
-    function getWbrJoinedPrevText(node) {
-        let sib = node.previousSibling;
-        if (!sib || sib.nodeType !== Node.ELEMENT_NODE || sib.localName !== 'wbr') return null;
-        while (sib && sib.nodeType === Node.ELEMENT_NODE && sib.localName === 'wbr') sib = sib.previousSibling;
-        return (sib && sib.nodeType === Node.TEXT_NODE) ? sib : null;
+    // 텍스트 사이의 엘리먼트 경계를 넘어도 화면상 같은 인라인 흐름으로 이어지는지 판정한다.
+    // <wbr>와 computed display가 inline/contents인 보이는 HTML 요소만 통과시키고, block/inline-block/flex/
+    // table 계열, <br>·대체 요소, 숨김 요소, contenteditable, Shadow host, 확장 UI는 경계로 취급한다.
+    // 입력: el - 경계 엘리먼트, caches - { display: 판정 캐시 Map, visibility: 가시성 캐시 Map }
+    // 출력: 경계를 넘어 연결 가능 여부 (true/false)
+    //------------------------------------------------------------------------------------------------------
+    function canCrossInlineBoundary(el, caches) {
+        if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return false;
+        if (el.localName === 'wbr') return true;
+        if (INLINE_BREAK_TAGS.has(el.tagName)) return false;
+        if (el.shadowRoot || el.id === 'chrome-ext-search-root' || el.isContentEditable) return false;
+
+        const cached = caches.display.get(el);
+        if (cached !== undefined) return cached;
+
+        const view = el.ownerDocument.defaultView || window;
+        const display = view.getComputedStyle(el).display;
+        const crossable = (display === 'inline' || display === 'contents') &&
+            isVisibleForSearch(el, caches.visibility);
+        caches.display.set(el, crossable);
+        return crossable;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 순회상 연속한 두 텍스트 노드가 화면에서 하나의 문자열로 이어 보이는지 판정한다.
+    // CodeMirror 구문 강조(<span>), Jenkins의 honda<wbr>_28<wbr>.5my처럼 인라인 요소로 나뉜 문자열을
+    // 보이는 그대로 검색하기 위해 prev에서 next까지 문서 순서로 이동하며 지나는 모든 경계를 검사한다.
+    // TreeWalker가 건너뛴 제외 서브트리(script, select 등)를 넘어 이어붙이지 않도록 순회 순서가 아닌 DOM 경로로 판정한다.
+    // 입력: prev - 앞 텍스트 노드, next - 순회상 다음 텍스트 노드, caches - canCrossInlineBoundary 캐시
+    // 출력: 이어지면 사이의 공백 전용 텍스트 노드 배열(빈 배열 가능), 끊기면 null
+    //------------------------------------------------------------------------------------------------------
+    function getInlineJoinGap(prev, next, caches) {
+        const gap = [];
+        let node = prev;
+        while (true) {
+            // 다음 형제로 이동하고, 형제가 없으면 부모 요소를 빠져나가며 그 경계도 검사
+            let step = node.nextSibling;
+            while (!step) {
+                node = node.parentNode;
+                if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
+                if (!canCrossInlineBoundary(node, caches)) return null;
+                step = node.nextSibling;
+            }
+            node = step;
+
+            // 엘리먼트에 진입하며 경계를 검사하고 첫 자식까지 내려감 (빈 요소는 그 자체로 통과)
+            while (node.nodeType === Node.ELEMENT_NODE) {
+                if (!canCrossInlineBoundary(node, caches)) return null;
+                if (!node.firstChild) break;
+                node = node.firstChild;
+            }
+
+            if (node === next) {
+                return isVisibleForSearch(next.parentElement, caches.visibility) ? gap : null;
+            }
+            if (node.nodeType === Node.TEXT_NODE) {
+                // 순회에서 제외된 공백 전용 노드는 화면상 공백이므로 연결 문자열에 포함
+                if (node.nodeValue.trim()) return null;
+                gap.push(node);
+            }
+        }
     }
 
     //------------------------------------------------------------------------------------------------------
@@ -2463,6 +2522,14 @@
         else if (typeof el.checkVisibility === 'function') visible = el.checkVisibility({ checkVisibilityCSS: true });
         else visible = !!(el.offsetParent || el.getClientRects().length);
 
+        // display:contents는 자체 상자가 없어 위 검사가 항상 false이므로, 자식이 그려지는 부모 기준으로 판정
+        if (!visible) {
+            const style = (el.ownerDocument.defaultView || window).getComputedStyle(el);
+            if (style.display === 'contents') {
+                visible = style.visibility === 'visible' && isVisibleForSearch(el.parentElement, cache);
+            }
+        }
+
         cache.set(el, visible);
         return visible;
     }
@@ -2470,8 +2537,9 @@
     //------------------------------------------------------------------------------------------------------
     // 모든 검색바의 패턴을 페이지 전체에서 동시에 탐색하여 겹침 없이 하이라이트 요소를 생성한다.
     // 검색 범위: 일반 본문 + open Shadow DOM(Web Components) + 동일 출처 iframe 문서
-    // <wbr>로만 분리된 텍스트 노드들은 하나의 문자열로 연결해 검색하고, 일치 구간은 원래 노드별 <mark> 조각으로
-    // 나누어 표시한다. 조각들은 일치 항목 1건(elements 배열)으로 관리하며 원본 <wbr>는 그대로 유지한다.
+    // 화면상 같은 인라인 흐름으로 이어지는 텍스트 노드들(<wbr>, <span> 등 인라인 요소로 분리)은 하나의 문자열로
+    // 연결해 검색하고, 일치 구간은 원래 노드별 <mark> 조각으로 나누어 표시한다. 조각들은 일치 항목 1건(elements 배열)으로
+    // 관리하며 원본 인라인 요소 구조는 그대로 유지한다.
     // 성능 최적화:
     // 1) 일반 문자열 검색 시 정규식 대신 C++ 기반의 indexOf/includes 사전 검사로 비매칭 노드 고속 통과
     // 2) TreeWalker에서 비 HTML 네임스페이스(SVG/MathML) 및 비텍스트 태그 사전 제외
@@ -2596,6 +2664,7 @@
 
         // 본문 + Shadow DOM + 동일 출처 iframe을 모두 포함한 검색 루트 순회
         const visibilityCache = new Map();
+        const joinCaches = { display: new Map(), visibility: visibilityCache };
         const nodesToProcess = [];
 
         // 각 루트별로 텍스트 노드 및 input 요소를 순회하며 검색 패턴 부합 노드 수집
@@ -2613,14 +2682,14 @@
                 let entry;
                 let nextNode;
                 if (currentNode.nodeType === Node.TEXT_NODE) {
-                    // <wbr>로만 분리된 연속 텍스트 노드를 하나의 검색 단위로 묶는다 (<wbr>는 SKIP되어 순회에 나타나지 않음)
+                    // 화면상 같은 인라인 흐름으로 이어지는 연속 텍스트 노드를 하나의 검색 단위로 묶는다
+                    // (사이의 공백 전용 노드는 순회에서 제외되므로 getInlineJoinGap이 반환한 노드로 보충)
                     const nodes = [currentNode];
                     nextNode = walker.nextNode();
-                    while (
-                        nextNode &&
-                        nextNode.nodeType === Node.TEXT_NODE &&
-                        getWbrJoinedPrevText(nextNode) === nodes[nodes.length - 1]
-                    ) {
+                    while (nextNode && nextNode.nodeType === Node.TEXT_NODE) {
+                        const gap = getInlineJoinGap(nodes[nodes.length - 1], nextNode, joinCaches);
+                        if (!gap) break;
+                        for (const gapNode of gap) nodes.push(gapNode);
                         nodes.push(nextNode);
                         nextNode = walker.nextNode();
                     }
@@ -2723,7 +2792,7 @@
                 }
                 if (accepted.length === 0) continue;
 
-                // 연결 문자열 기준 일치 구간을 원래 텍스트 노드별로 나누어 <mark> 조각으로 교체 (<wbr>는 유지)
+                // 연결 문자열 기준 일치 구간을 원래 텍스트 노드별로 나누어 <mark> 조각으로 교체 (인라인 요소 구조는 유지)
                 let nodeStart = 0;
                 for (const textNode of item.nodes) {
                     const nodeText = textNode.nodeValue;
@@ -2854,7 +2923,7 @@
         bar.matches.forEach((match, i) => {
             const isActive = (i === bar.currentIndex);
             if (match.type === 'mark') {
-                // <wbr>로 나뉜 일치 항목은 여러 조각이므로 모든 조각에 동일한 상태를 적용
+                // 인라인 경계로 나뉜 일치 항목은 여러 조각이므로 모든 조각에 동일한 상태를 적용
                 match.elements.forEach(el => {
                     if (isActive) {
                         el.classList.add('search-ext-active');

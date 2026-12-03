@@ -253,6 +253,48 @@ body {
     accent-color: #1f883d;
 }
 
+.ext-config-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+
+.ext-config-summary::-webkit-details-marker {
+    display: none;
+}
+
+.ext-config-summary::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-right: 2px solid #57606a;
+    border-bottom: 2px solid #57606a;
+    transform: rotate(-45deg);
+    transition: transform 0.15s;
+}
+
+.ext-config[open] .ext-config-summary::before {
+    transform: rotate(45deg);
+}
+
+.ext-config-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 8px 0 0 14px;
+}
+
+.ext-config-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+
 .colors-row {
     display: flex;
     align-items: center;

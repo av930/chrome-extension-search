@@ -82,7 +82,9 @@
         defaultBarCount: 2,
         lastBarsState: null,
         ignoreDelimiters: '-',
-        textSelectGesture: true
+        textSelectGesture: true,
+        // Find in Extended 모드의 추가 검색 대상 (gerrit: contenteditable 편집기)
+        extendedSearch: { gerrit: true }
     };
 
     // UI 인스턴스 및 런타임 제어 상태 변수
@@ -216,7 +218,8 @@
             'defaultBarCount',
             'lastBarsState',
             'ignoreDelimiters',
-            'textSelectGesture'
+            'textSelectGesture',
+            'extendedSearch'
         ], (result) => {
             config._loaded = true;
             if (chrome.runtime.lastError) {
@@ -246,6 +249,9 @@
             if (Array.isArray(result.lastBarsState)) config.lastBarsState = result.lastBarsState;
             if (typeof result.ignoreDelimiters === 'string') config.ignoreDelimiters = result.ignoreDelimiters;
             if (typeof result.textSelectGesture === 'boolean') config.textSelectGesture = result.textSelectGesture;
+            if (result.extendedSearch && typeof result.extendedSearch === 'object') {
+                config.extendedSearch = { ...config.extendedSearch, ...result.extendedSearch };
+            }
 
             updateDashboardVisibility();
             if (callback) callback();
@@ -330,6 +336,10 @@
         if (changes.lastBarsState) config.lastBarsState = changes.lastBarsState.newValue;
         if (changes.ignoreDelimiters) config.ignoreDelimiters = changes.ignoreDelimiters.newValue;
         if (changes.textSelectGesture) config.textSelectGesture = changes.textSelectGesture.newValue === true;
+        if (changes.extendedSearch) {
+            config.extendedSearch = { gerrit: true, ...(changes.extendedSearch.newValue || {}) };
+            if (isBarVisible) performAllSearches();
+        }
     });
 
 // ## 단계 250: 확장 프로그램 버전 및 패키지 로드 시각 관리
@@ -461,6 +471,7 @@
                     <section>
                         <h3>검색바 항목</h3>
                         <ul class="help-list">
+                            ${row(kbd('Find in Page'), '클릭하면 Find in Extended 모드로 전환 (다시 클릭하면 복귀)<br><small>Extended: 편집기(contenteditable)까지 검색. 0건일 때 편집기 화면에 일치가 보이거나, Enter·‹ ›로 검색했는데 편집기가 있으면 라벨이 깜빡임</small>')}
                             ${row(kbd('⌃⌄'), '상단 PIN 대시보드 열기/닫기')}
                             ${row(kbd('+'), '검색바 추가<br><small>바마다 색상·옵션·위치가 독립</small>')}
                             ${row(kbd('✕'), '검색바 닫기<br><small>마지막 바를 닫으면 전체 닫힘</small>')}
@@ -495,13 +506,14 @@
                         ${row(kbd('text 선택'), 'Ctrl+Shift+클릭·휠으로 텍스트 선택기능 사용<br><small>off시 ctrl+shift+ 마우스는 동작안함</small>')}
                         ${row(kbd('선택기능 무시구분자'), '단어 확장 시 구분자로 보지 않을 문자 (기본 -)<br><small>ex: im-him을 1단어로 취급</small>')}
                         ${row(kbd('하이라이트 색상'), '검색 keyword 색상<br><small>클릭하여 색상변경가능</small>')}
+                        ${row(kbd('extended search config'), 'Find in Extended 모드의 추가 검색 대상 선택 (V로 펼치기)<br><small>gerrit: Gerrit 파일 편집 등 contenteditable 편집기 (기본 on)</small>')}
                         ${row(kbd('저장'), '모든 설정은 즉시저장됨')}
                     </ul>
                 </section>
                 <section class="help-settings">
                     <h3>검색 범위와 제한</h3>
                     <p>페이지 본문, open Shadow DOM, 동일 출처 iframe을 검색하고 동적으로 추가된 내용도 다시 검색합니다. </p>
-                    <p>숨겨진 영역과 편집 중인 contenteditable은 제외하며, 바당 최대 1,000개 일치를 표시합니다.</p>
+                    <p>숨겨진 영역은 제외하며, 바당 최대 1,000개 일치를 표시합니다. 편집 중인 contenteditable은 Find in Extended 모드에서만 검색합니다. CodeMirror 6 편집기(예: Gerrit)는 화면 밖 줄까지 문서 전체를 검색하고, 그 밖의 편집기는 화면에 그려진 줄만 찾습니다.</p>
                     <p>교차 출처 iframe, closed Shadow DOM, 이미지·canvas 안의 글자, Chrome 보호 페이지와 내장 PDF 뷰어는 검색할 수 없습니다. </p>
                     <p>확장을 다시 로드한 뒤에는 기존 페이지도 새로고침해야 합니다.</p>
                 </section>
@@ -667,6 +679,25 @@
                 font-weight: 500;
                 white-space: nowrap;
                 flex-shrink: 0;
+                cursor: pointer;
+                user-select: none;
+                padding: 2px 6px;
+                border-radius: 4px;
+            }
+            .search-label:hover {
+                color: #ffffff;
+            }
+            .search-label.extended {
+                color: #8ab4f8;
+            }
+            /* Extended 전환 유도: 빨강 배경 + 발광과 노랑 글자를 번갈아 표시해 어두운 검색바에서 눈에 띄게 함 */
+            .search-label.blink {
+                font-weight: 700;
+                animation: search-label-blink 0.6s steps(1, end) infinite;
+            }
+            @keyframes search-label-blink {
+                0% { color: #ffffff; background-color: #ff1744; box-shadow: 0 0 10px 3px rgba(255, 23, 68, 0.9); }
+                50% { color: #ffea00; background-color: transparent; box-shadow: 0 0 0 2px #ffea00 inset; }
             }
             .input-box {
                 display: flex;
@@ -1343,7 +1374,7 @@
             </button>
             <button type="button" class="btn-close" title="닫기 (Close)">✕</button>
             <span class="color-badge" style="background-color: ${palette.badge};" title="하이라이트 색상"></span>
-            <span class="search-label">Find in Page:</span>
+            <span class="search-label" title="클릭: Find in Page ↔ Find in Extended 전환 (Extended: 편집기(contenteditable)까지 검색)">Find in Page:</span>
             <div class="input-box">
                 <input type="text" class="search-input" placeholder="검색..." spellcheck="false" autocomplete="off" />
                 <span class="count-info">0 of 0</span>
@@ -1405,8 +1436,16 @@
             currentIndex: -1,
             forceSearch: false,
             isLoadingNotice: false,
+            // Find in Extended 모드 여부와, Page 모드일 때 Extended 대상에서만 발견된 일치 건수(라벨 깜빡임 판정용)
+            extended: false,
+            extendedHits: 0,
+            // Enter·이전/다음으로 검색했는데 0건이었는지 (편집기 화면 밖 일치 가능성 안내용, 검색어 변경 시 해제)
+            zeroActionHint: false,
+            // 마지막 일치 항목까지 이동했는지 (Extended 추가 일치 안내용, 검색어 변경·모드 전환 시 해제)
+            edgeHint: false,
             ui: {
                 btnAdd: row.querySelector('.btn-add'),
+                label: row.querySelector('.search-label'),
                 inputBox: row.querySelector('.input-box'),
                 input: row.querySelector('.search-input'),
                 countInfo: row.querySelector('.count-info'),
@@ -1468,6 +1507,8 @@
 
             bar.query = e.target.value;
             bar.forceSearch = false;
+            bar.zeroActionHint = false;
+            bar.edgeHint = false;
             bar.ui.btnClear.classList.toggle('visible', !!bar.query);
 
             // 3글자 이상부터 증분 검색(incremental search) 수행
@@ -1478,7 +1519,9 @@
                 } else {
                     bar.matches = [];
                     bar.currentIndex = -1;
+                    bar.extendedHits = 0;
                     updateCountDisplay(bar, 0, 0);
+                    updateExtendedHint(bar);
                 }
             } else {
                 debouncedPerformAllSearches(bar, 80);
@@ -1499,6 +1542,16 @@
             bar.ui.input.focus();
             performAllSearches(bar);
             saveBarsState();
+        });
+
+        // 라벨 클릭 시 Find in Page ↔ Find in Extended 모드 전환 후 재검색
+        bar.ui.label.addEventListener('click', () => {
+            bar.extended = !bar.extended;
+            bar.zeroActionHint = false;
+            bar.edgeHint = false;
+            bar.ui.label.textContent = bar.extended ? 'Find in Extended:' : 'Find in Page:';
+            bar.ui.label.classList.toggle('extended', bar.extended);
+            performAllSearches(bar);
         });
 
         // 이전/다음 화살표 클릭 핸들러
@@ -2292,6 +2345,11 @@
             });
         });
 
+        // contenteditable 편집기의 Range 하이라이트(Find in Extended) 해제
+        found += clearRangeHighlights();
+        // 화면 밖 편집기 일치('cm')는 DOM 흔적이 없으므로 따로 집계해야 아래에서 일치 목록이 초기화됨
+        bars.forEach(bar => { found += bar.matches.filter(m => m.type === 'cm').length; });
+
         if (found === 0) return;
 
         // 수집된 부모 노드들에 대해 중복 없이 1회씩만 텍스트 노드 병합 수행
@@ -2433,15 +2491,18 @@
     //------------------------------------------------------------------------------------------------------
     // 텍스트 사이의 엘리먼트 경계를 넘어도 화면상 같은 인라인 흐름으로 이어지는지 판정한다.
     // <wbr>와 computed display가 inline/contents인 보이는 HTML 요소만 통과시키고, block/inline-block/flex/
-    // table 계열, <br>·대체 요소, 숨김 요소, contenteditable, Shadow host, 확장 UI는 경계로 취급한다.
-    // 입력: el - 경계 엘리먼트, caches - { display: 판정 캐시 Map, visibility: 가시성 캐시 Map }
+    // table 계열, <br>·대체 요소, 숨김 요소, Shadow host, 확장 UI는 경계로 취급한다.
+    // contenteditable 요소는 편집기 내부끼리 연결할 때(allowEditable, Find in Extended)만 통과시킨다.
+    // 입력: el - 경계 엘리먼트, caches - { display: 판정 캐시 Map, visibility: 가시성 캐시 Map },
+    //       allowEditable - contenteditable 내부 연결 허용 여부
     // 출력: 경계를 넘어 연결 가능 여부 (true/false)
     //------------------------------------------------------------------------------------------------------
-    function canCrossInlineBoundary(el, caches) {
+    function canCrossInlineBoundary(el, caches, allowEditable) {
         if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return false;
         if (el.localName === 'wbr') return true;
         if (INLINE_BREAK_TAGS.has(el.tagName)) return false;
-        if (el.shadowRoot || el.id === 'chrome-ext-search-root' || el.isContentEditable) return false;
+        if (el.shadowRoot || el.id === 'chrome-ext-search-root') return false;
+        if (el.isContentEditable && !allowEditable) return false;
 
         const cached = caches.display.get(el);
         if (cached !== undefined) return cached;
@@ -2459,10 +2520,11 @@
     // CodeMirror 구문 강조(<span>), Jenkins의 honda<wbr>_28<wbr>.5my처럼 인라인 요소로 나뉜 문자열을
     // 보이는 그대로 검색하기 위해 prev에서 next까지 문서 순서로 이동하며 지나는 모든 경계를 검사한다.
     // TreeWalker가 건너뛴 제외 서브트리(script, select 등)를 넘어 이어붙이지 않도록 순회 순서가 아닌 DOM 경로로 판정한다.
-    // 입력: prev - 앞 텍스트 노드, next - 순회상 다음 텍스트 노드, caches - canCrossInlineBoundary 캐시
+    // 입력: prev - 앞 텍스트 노드, next - 순회상 다음 텍스트 노드, caches - canCrossInlineBoundary 캐시,
+    //       allowEditable - contenteditable 내부 텍스트끼리의 연결 여부
     // 출력: 이어지면 사이의 공백 전용 텍스트 노드 배열(빈 배열 가능), 끊기면 null
     //------------------------------------------------------------------------------------------------------
-    function getInlineJoinGap(prev, next, caches) {
+    function getInlineJoinGap(prev, next, caches, allowEditable) {
         const gap = [];
         let node = prev;
         while (true) {
@@ -2471,14 +2533,14 @@
             while (!step) {
                 node = node.parentNode;
                 if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
-                if (!canCrossInlineBoundary(node, caches)) return null;
+                if (!canCrossInlineBoundary(node, caches, allowEditable)) return null;
                 step = node.nextSibling;
             }
             node = step;
 
             // 엘리먼트에 진입하며 경계를 검사하고 첫 자식까지 내려감 (빈 요소는 그 자체로 통과)
             while (node.nodeType === Node.ELEMENT_NODE) {
-                if (!canCrossInlineBoundary(node, caches)) return null;
+                if (!canCrossInlineBoundary(node, caches, allowEditable)) return null;
                 if (!node.firstChild) break;
                 node = node.firstChild;
             }
@@ -2495,13 +2557,296 @@
     }
 
     //------------------------------------------------------------------------------------------------------
-    // 일치 항목의 대표 엘리먼트를 반환한다 (mark 일치는 첫 번째 조각, input 일치는 해당 입력 요소).
+    // 일치 항목의 대표 엘리먼트를 반환한다 (mark 일치는 첫 번째 조각, range 일치는 첫 Range의 부모 요소,
+    // input 일치는 해당 입력 요소).
     // 입력: match - 검색바 matches 배열의 일치 항목
     // 출력: 대표 엘리먼트 또는 null
     //------------------------------------------------------------------------------------------------------
     function getMatchAnchor(match) {
         if (!match) return null;
-        return match.type === 'mark' ? (match.elements[0] || null) : match.element;
+        if (match.type === 'mark') return match.elements[0] || null;
+        if (match.type === 'range') {
+            const range = match.ranges[0];
+            if (!range) return null;
+            const node = range.startContainer;
+            return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        }
+        return match.element;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Find in Extended: contenteditable 편집기(Gerrit CodeMirror 등) 안의 일치 항목 표시 모듈.
+    // 편집기 DOM에 <mark>를 넣으면 편집기가 즉시 다시 그려 지우거나 편집 내용이 훼손될 수 있으므로,
+    // DOM을 바꾸지 않는 CSS Custom Highlight API(Range + ::highlight)로 표시한다.
+    // 하이라이트 레지스트리는 문서(iframe 포함)마다 따로 있고 ::highlight() 규칙은 Shadow Root 경계를 넘지 못하므로,
+    // 문서별로 레지스트리·Highlight·스타일시트를 두고 일치 텍스트가 속한 루트마다 스타일시트를 채택시킨다.
+    //------------------------------------------------------------------------------------------------------
+    const RANGE_HIGHLIGHT_PREFIX = 'multi-search-ext-';
+    const rangeHighlightDocs = new Map();   // Document -> { win, sheet, highlights: Map(이름 -> Highlight) }
+    let editableObserver = null;
+    // 직전 검색에서 페이지에 편집기(contenteditable) 텍스트가 있었는지 (0건 시 라벨 깜빡임 판정용)
+    let lastSearchSawEditable = false;
+
+    //------------------------------------------------------------------------------------------------------
+    // 문서별 하이라이트 상태를 반환한다 (없으면 생성, Highlight API 미지원·접근 불가 문서는 null).
+    // 입력: doc - 텍스트 노드의 ownerDocument
+    // 출력: { win, sheet, highlights } 또는 null
+    //------------------------------------------------------------------------------------------------------
+    function getRangeHighlightDoc(doc) {
+        let state = rangeHighlightDocs.get(doc);
+        if (state) return state;
+        try {
+            const win = doc.defaultView;
+            if (!win || !win.CSS || !win.CSS.highlights || typeof win.Highlight !== 'function') return null;
+            state = { win, sheet: new win.CSSStyleSheet(), highlights: new Map() };
+        } catch (e) {
+            return null;
+        }
+        rangeHighlightDocs.set(doc, state);
+        return state;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 검색바별 일반/활성 Highlight 객체를 반환한다 (없으면 생성해 문서 레지스트리에 등록).
+    // 입력: state - 문서별 하이라이트 상태, bar - 검색바, active - 활성 일치용 여부
+    // 출력: Highlight 객체
+    //------------------------------------------------------------------------------------------------------
+    function getBarHighlight(state, bar, active) {
+        const name = `${RANGE_HIGHLIGHT_PREFIX}${bar.id}${active ? '-active' : ''}`;
+        let highlight = state.highlights.get(name);
+        if (!highlight) {
+            highlight = new state.win.Highlight();
+            highlight.priority = active ? 2 : 1;
+            state.highlights.set(name, highlight);
+        }
+        // 페이지가 레지스트리를 비웠거나 다른 객체로 덮어쓴 경우 재등록
+        if (state.win.CSS.highlights.get(name) !== highlight) state.win.CSS.highlights.set(name, highlight);
+        return highlight;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Range를 검색바의 일반 하이라이트에 추가하고, 텍스트가 속한 루트(Document/ShadowRoot)에 스타일시트를 채택시킨다.
+    // 입력: range - 일치 구간 Range, bar - 검색바, textNode - Range가 속한 텍스트 노드
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function addRangeHighlight(range, bar, textNode) {
+        const state = getRangeHighlightDoc(textNode.ownerDocument);
+        if (!state) return;
+        const root = textNode.getRootNode();
+        if (root.adoptedStyleSheets && !root.adoptedStyleSheets.includes(state.sheet)) {
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, state.sheet];
+        }
+        getBarHighlight(state, bar, false).add(range);
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 검색바의 활성 하이라이트를 지정한 Range들로 교체한다.
+    // 입력: bar - 검색바, ranges - 활성 일치의 Range 배열 (빈 배열이면 활성 표시 해제)
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function setActiveRangeHighlight(bar, ranges) {
+        const activeName = `${RANGE_HIGHLIGHT_PREFIX}${bar.id}-active`;
+        rangeHighlightDocs.forEach(state => {
+            const highlight = state.highlights.get(activeName);
+            if (highlight) highlight.clear();
+        });
+        ranges.forEach(range => {
+            const state = getRangeHighlightDoc(range.startContainer.ownerDocument);
+            if (state) getBarHighlight(state, bar, true).add(range);
+        });
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 현재 검색바 색상으로 모든 문서의 ::highlight() 규칙을 갱신한다.
+    // ::highlight()는 outline을 지원하지 않으므로 활성 일치는 배경색과 밑줄로 구분한다.
+    // 입력: 없음
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function updateRangeHighlightStyles() {
+        if (rangeHighlightDocs.size === 0) return;
+        const css = bars.map(bar => {
+            const c = bar.colorConfig;
+            const name = `${RANGE_HIGHLIGHT_PREFIX}${bar.id}`;
+            return `::highlight(${name}){background-color:${c.highlight};color:${c.text};}` +
+                `::highlight(${name}-active){background-color:${c.active};color:${c.activeText};` +
+                `text-decoration-line:underline;text-decoration-color:${c.activeOutline};}`;
+        }).join('\n');
+        rangeHighlightDocs.forEach(state => {
+            try { state.sheet.replaceSync(css); } catch (e) {}
+        });
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 모든 문서의 Range 하이라이트를 비우고, 사라진 iframe 문서의 상태를 정리한다.
+    // 입력: 없음
+    // 출력: 해제한 Range 개수
+    //------------------------------------------------------------------------------------------------------
+    function clearRangeHighlights() {
+        let count = 0;
+        rangeHighlightDocs.forEach((state, doc) => {
+            state.highlights.forEach(highlight => {
+                count += highlight.size;
+                highlight.clear();
+            });
+            if (!doc.defaultView) rangeHighlightDocs.delete(doc);
+        });
+        return count;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 텍스트 노드 부모가 속한 편집 영역의 최상위 contenteditable 요소(editing host)를 반환한다.
+    // 입력: el - contenteditable 내부 엘리먼트
+    // 출력: editing host 엘리먼트
+    //------------------------------------------------------------------------------------------------------
+    function getEditingHost(el) {
+        while (el.parentElement && el.parentElement.isContentEditable) el = el.parentElement;
+        return el;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Find in Extended 검색바가 있을 때 편집 영역의 재렌더링·입력을 감시해 재검색한다.
+    // 편집기는 스크롤·입력 때 줄 DOM을 다시 그려 Range가 끊기며, 문서 감시자(document.body)는 Shadow DOM 내부와
+    // 텍스트 직접 수정(characterData)을 보지 못하므로 editing host를 따로 감시한다.
+    // 입력: hosts - 감시할 editing host 집합 (null 또는 빈 집합이면 감시 해제)
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function observeEditableHosts(hosts) {
+        if (editableObserver) editableObserver.disconnect();
+        if (!hosts || hosts.size === 0) return;
+        if (!editableObserver) {
+            editableObserver = new MutationObserver(() => {
+                if (isHighlighting || !isBarVisible) return;
+                clearTimeout(domObserverTimer);
+                domObserverTimer = setTimeout(() => {
+                    if (!isHighlighting && isBarVisible) performAllSearches(null);
+                }, DOM_OBSERVER_DELAY);
+            });
+        }
+        hosts.forEach(host => {
+            editableObserver.observe(host, { childList: true, subtree: true, characterData: true });
+        });
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Find in Page 모드 0건일 때 라벨을 깜빡여 Find in Extended 전환을 유도한다.
+    // 1) 편집기 텍스트에서 일치가 집계된 경우(extendedHits)
+    // 2) 사용자가 Enter·이전/다음으로 명시적으로 검색했는데 0건이고 페이지에 편집기가 있는 경우(zeroActionHint)
+    //    - 편집기(CodeMirror 등)는 화면 근처 줄만 DOM에 그리므로 화면 밖 일치는 1)로 집계되지 않음
+    // 입력: bar - 검색바 인스턴스
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function updateExtendedHint(bar) {
+        const base = !bar.extended && !!bar.query.trim() && config.extendedSearch.gerrit !== false;
+        const canHint = base && bar.matches.length === 0;
+        const byHits = canHint && bar.extendedHits > 0;
+        const byAction = canHint && bar.zeroActionHint && lastSearchSawEditable;
+        // 일치가 있어도 마지막 항목까지 이동했는데 편집기에 추가 일치가 있으면 안내 (이동 시 edgeHint 설정)
+        const byEdge = base && bar.matches.length > 0 && bar.edgeHint && bar.extendedHits > 0;
+        bar.ui.label.classList.toggle('blink', byHits || byAction || byEdge);
+        bar.ui.label.title = (byHits || byEdge)
+            ? `Find in Extended 모드에서 ${bar.extendedHits}건 추가 발견 - 클릭하여 전환`
+            : byAction
+                ? 'Find in Page 결과 없음 - 클릭하여 Find in Extended 모드로 편집기(contenteditable)까지 검색'
+                : '클릭: Find in Page ↔ Find in Extended 전환 (Extended: 편집기(contenteditable)까지 검색)';
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // Enter·이전/다음 이동처럼 사용자가 명시적으로 검색했는데 0건일 때 호출해 라벨 깜빡임을 요청한다.
+    // 입력: bar - 검색바 인스턴스
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function requestExtendedHint(bar) {
+        if (bar.matches.length > 0) return;
+        bar.zeroActionHint = true;
+        updateExtendedHint(bar);
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 이전/다음 이동으로 마지막 일치 항목에 도달하면 Extended 추가 일치 안내(라벨 깜빡임)를 켠다.
+    // 추가 일치 건수(extendedHits)는 직전 검색에서 집계된 값이며 DOM 변경 시 재검색으로 갱신된다.
+    // 입력: bar - 검색바 인스턴스
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function noteEdgeHint(bar) {
+        if (bar.currentIndex !== bar.matches.length - 1) return;
+        bar.edgeHint = true;
+        updateExtendedHint(bar);
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // MAIN world 보조 스크립트(page-bridge.js)에 편집기(CodeMirror 6) 대상 요청을 동기 전달한다.
+    // .cm-content 요소의 data-ms-req 속성에 요청을 쓰고 이벤트를 발생시키면 보조 스크립트가 data-ms-res로 응답한다.
+    // 보조 스크립트가 없거나 편집기가 CodeMirror 6이 아니면 null을 반환하므로 DOM 기반 검색만 동작한다.
+    // 입력: host - 편집 영역(.cm-content) 요소, req - { op, ... }
+    // 출력: 응답 객체 또는 null
+    //------------------------------------------------------------------------------------------------------
+    function bridgeCall(host, req) {
+        let res = null;
+        try {
+            host.setAttribute('data-ms-req', JSON.stringify(req));
+            host.removeAttribute('data-ms-res');
+            host.dispatchEvent(new CustomEvent('multi-search-bridge', { bubbles: true, composed: true }));
+            const raw = host.getAttribute('data-ms-res');
+            res = raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            res = null;
+        } finally {
+            host.removeAttribute('data-ms-req');
+            host.removeAttribute('data-ms-res');
+        }
+        return res;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 편집기 문서 전체에서 찾은 일치를 검색바 일치 목록에 합친다.
+    // 편집기는 화면 근처 줄만 DOM에 그리므로 DOM 검색은 화면 밖 일치를 찾지 못한다. 보조 스크립트가 알려 준 문서 전체
+    // 일치 중 DOM에 그려지지 않은 것을 'cm' 일치(Range 없음, 이동 시 스크롤로 그려짐)로 문서 순서에 맞게 끼워 넣고,
+    // DOM에서 찾은 'range' 일치에는 문서 위치(from/to)를 부여해 재렌더링 뒤에도 현재 항목을 식별한다.
+    // Find in Page 모드 검색바는 화면 밖 일치 건수만 extendedHits에 더해 라벨 깜빡임 판정에 쓴다.
+    // 입력: activeSearchBars - 활성 검색 항목 배열, editableHosts - 검색에서 만난 편집 영역 집합
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function mergeBridgeMatches(activeSearchBars, editableHosts) {
+        editableHosts.forEach(host => {
+            activeSearchBars.forEach(({ bar, regex }) => {
+                const res = bridgeCall(host, { op: 'find', source: regex.source, flags: regex.flags });
+                if (!res || !Array.isArray(res.matches)) return;
+
+                const [viewFrom, viewTo] = res.viewport;
+                const visible = res.matches.filter(m => m[0] >= viewFrom && m[0] < viewTo);
+                const before = res.matches.filter(m => m[0] < viewFrom);
+                const after = res.matches.filter(m => m[0] >= viewTo);
+
+                if (!bar.extended) {
+                    bar.extendedHits += before.length + after.length;
+                    return;
+                }
+
+                // DOM 일치와 문서 일치의 개수가 같을 때만 순서대로 위치를 대응시킴 (겹침 제거 등으로 다르면 생략)
+                const domMatches = bar.matches.filter(m => m.type === 'range' && m.host === host);
+                if (domMatches.length === visible.length) {
+                    domMatches.forEach((m, i) => { m.from = visible[i][0]; m.to = visible[i][1]; });
+                }
+
+                const room = MAX_MATCHES_PER_BAR - bar.matches.length;
+                if (room <= 0) return;
+                const toCm = list => list.map(m => ({ type: 'cm', host: host, from: m[0], to: m[1], bar: bar }));
+                let beforeCm = toCm(before);
+                let afterCm = toCm(after);
+                if (beforeCm.length + afterCm.length > room) {
+                    beforeCm = beforeCm.slice(0, room);
+                    afterCm = afterCm.slice(0, room - beforeCm.length);
+                }
+
+                if (domMatches.length === 0) {
+                    bar.matches.push(...beforeCm, ...afterCm);
+                } else {
+                    const lastIdx = bar.matches.indexOf(domMatches[domMatches.length - 1]);
+                    bar.matches.splice(lastIdx + 1, 0, ...afterCm);
+                    bar.matches.splice(bar.matches.indexOf(domMatches[0]), 0, ...beforeCm);
+                }
+            });
+        });
     }
 
     //------------------------------------------------------------------------------------------------------
@@ -2556,6 +2901,24 @@
         // 본문 + Shadow DOM + 동일 출처 iframe을 모두 포함한 검색 루트를 1회만 수집하여 재사용
         const searchRoots = collectSearchRoots();
         attachMouseSync(searchRoots);
+
+        // 편집기 재렌더링으로 인한 재검색 후에도 현재 항목이 유지되도록, range 일치의 시작 위치를 기억
+        // (편집기는 화면에 남은 줄의 텍스트 노드를 재사용하므로 같은 노드·오프셋으로 다시 찾을 수 있음)
+        const keptRangeAnchors = new Map();
+        bars.forEach(bar => {
+            const match = bar.matches[bar.currentIndex];
+            if (match && match.type === 'range' && match.ranges[0]) {
+                keptRangeAnchors.set(bar, {
+                    node: match.ranges[0].startContainer,
+                    offset: match.ranges[0].startOffset,
+                    host: match.host,
+                    from: match.from
+                });
+            } else if (match && match.type === 'cm') {
+                keptRangeAnchors.set(bar, { host: match.host, from: match.from });
+            }
+            bar.extendedHits = 0;
+        });
         cleanAllHighlights(searchRoots);
 
         // 유효한 검색 패턴이 있는 검색바들만 선별 (3글자 이상만 증분 검색 허용, 엔터 강제 검색 시 예외)
@@ -2582,9 +2945,17 @@
         });
 
         if (activeSearchBars.length === 0) {
+            observeEditableHosts(null);
+            bars.forEach(updateExtendedHint);
             releaseHighlightingFlag();
             return;
         }
+
+        // contenteditable 편집기 텍스트 포함 여부 (설정 gerrit on일 때 항상 순회: Extended 바는 검색, Page 바는 깜빡임 판정용 집계)
+        const includeEditable = config.extendedSearch.gerrit !== false;
+        const anyExtended = activeSearchBars.some(item => item.bar.extended);
+        const editableHosts = new Set();
+        lastSearchSawEditable = false;
 
         // 모든 활성 검색바가 매치 상한(1000개)에 도달했는지 확인하는 검사 함수
         const areAllBarsFull = () => activeSearchBars.every(item => item.bar.matches.length >= MAX_MATCHES_PER_BAR);
@@ -2649,7 +3020,7 @@
                         pTag === 'TEMPLATE' ||
                         parent.id === 'chrome-ext-search-root' ||
                         (parent.closest && parent.closest('#chrome-ext-search-root')) ||
-                        parent.isContentEditable
+                        (parent.isContentEditable && !includeEditable)
                     ) {
                         return NodeFilter.FILTER_REJECT;
                     }
@@ -2684,10 +3055,15 @@
                 if (currentNode.nodeType === Node.TEXT_NODE) {
                     // 화면상 같은 인라인 흐름으로 이어지는 연속 텍스트 노드를 하나의 검색 단위로 묶는다
                     // (사이의 공백 전용 노드는 순회에서 제외되므로 getInlineJoinGap이 반환한 노드로 보충)
+                    // contenteditable 편집기 텍스트는 편집기 밖 텍스트와 섞지 않고 편집기 내부끼리만 연결 (표시 방식이 다름)
+                    const editable = includeEditable && currentNode.parentElement.isContentEditable;
+                    if (editable) lastSearchSawEditable = true;
+                    if (editable) editableHosts.add(getEditingHost(currentNode.parentElement));
                     const nodes = [currentNode];
                     nextNode = walker.nextNode();
-                    while (nextNode && nextNode.nodeType === Node.TEXT_NODE) {
-                        const gap = getInlineJoinGap(nodes[nodes.length - 1], nextNode, joinCaches);
+                    while (nextNode && nextNode.nodeType === Node.TEXT_NODE &&
+                        (!includeEditable || nextNode.parentElement.isContentEditable === editable)) {
+                        const gap = getInlineJoinGap(nodes[nodes.length - 1], nextNode, joinCaches, editable);
                         if (!gap) break;
                         for (const gapNode of gap) nodes.push(gapNode);
                         nodes.push(nextNode);
@@ -2695,6 +3071,7 @@
                     }
                     entry = {
                         isText: true,
+                        editable: editable,
                         nodes: nodes,
                         text: nodes.length === 1 ? currentNode.nodeValue : nodes.map(n => n.nodeValue).join(''),
                         targetEl: currentNode.parentElement
@@ -2740,8 +3117,10 @@
             const intervals = [];
 
             // 각 검색바별 일치 구간 계산 (1000개 도달한 검색바는 제외)
+            // 편집기 텍스트는 Find in Extended 바만 일치로 등록하고, Page 바는 깜빡임 판정용 건수만 집계
             activeSearchBars.forEach(({ bar, regex }) => {
                 if (bar.matches.length >= MAX_MATCHES_PER_BAR) return;
+                const hintOnly = item.editable && !bar.extended;
                 regex.lastIndex = 0;
                 let match;
                 while ((match = regex.exec(text)) !== null) {
@@ -2750,6 +3129,10 @@
                         if (regex.lastIndex === match.index) {
                             regex.lastIndex++;
                         }
+                        continue;
+                    }
+                    if (hintOnly) {
+                        bar.extendedHits++;
                         continue;
                     }
                     intervals.push({
@@ -2786,11 +3169,31 @@
                 const accepted = [];
                 for (const interval of nonOverlapping) {
                     if (interval.bar.matches.length >= MAX_MATCHES_PER_BAR) continue;
-                    const match = { type: 'mark', elements: [], bar: interval.bar };
+                    const match = item.editable
+                        ? { type: 'range', ranges: [], host: getEditingHost(item.targetEl), bar: interval.bar }
+                        : { type: 'mark', elements: [], bar: interval.bar };
                     interval.bar.matches.push(match);
                     accepted.push({ start: interval.start, end: interval.end, match: match });
                 }
                 if (accepted.length === 0) continue;
+
+                // 편집기 텍스트: DOM을 바꾸지 않고 텍스트 노드별 Range로만 하이라이트 (편집기 재렌더링·편집 내용 훼손 방지)
+                if (item.editable) {
+                    let rangeStart = 0;
+                    for (const textNode of item.nodes) {
+                        const nodeEnd = rangeStart + textNode.nodeValue.length;
+                        for (const iv of accepted) {
+                            if (iv.end <= rangeStart || iv.start >= nodeEnd) continue;
+                            const range = textNode.ownerDocument.createRange();
+                            range.setStart(textNode, Math.max(iv.start, rangeStart) - rangeStart);
+                            range.setEnd(textNode, Math.min(iv.end, nodeEnd) - rangeStart);
+                            iv.match.ranges.push(range);
+                            addRangeHighlight(range, iv.match.bar, textNode);
+                        }
+                        rangeStart = nodeEnd;
+                    }
+                    continue;
+                }
 
                 // 연결 문자열 기준 일치 구간을 원래 텍스트 노드별로 나누어 <mark> 조각으로 교체 (인라인 요소 구조는 유지)
                 let nodeStart = 0;
@@ -2862,11 +3265,25 @@
             }
         }
 
+        // Range 하이라이트 색상 규칙 갱신 및 Extended 바가 있으면 편집 영역 재렌더링 감시
+        updateRangeHighlightStyles();
+        // 편집기 문서 전체 일치를 합치고(화면 밖 일치 포함), 편집 영역 재렌더링 감시
+        mergeBridgeMatches(activeSearchBars, editableHosts);
+        observeEditableHosts(anyExtended ? editableHosts : null);
+
         // 각 검색바의 일치 건수 표시 및 첫 번째 일치 항목 활성화 (1000개 제한 시 완료 표시)
         bars.forEach(bar => {
             const total = bar.matches.length;
             if (total > 0) {
-                if (bar.currentIndex < 0 || bar.currentIndex >= total) {
+                const kept = keptRangeAnchors.get(bar);
+                // 문서 위치(host+from)가 있으면 그것으로, 없으면 텍스트 노드·오프셋으로 현재 항목을 다시 찾음
+                const keptIndex = kept ? bar.matches.findIndex(m =>
+                    (kept.from !== undefined && m.host === kept.host && m.from === kept.from) ||
+                    (m.type === 'range' && kept.node && m.ranges[0].startContainer === kept.node &&
+                        m.ranges[0].startOffset === kept.offset)) : -1;
+                if (keptIndex >= 0) {
+                    bar.currentIndex = keptIndex;
+                } else if (bar.currentIndex < 0 || bar.currentIndex >= total) {
                     bar.currentIndex = 0;
                 }
                 updateCountDisplay(bar, bar.currentIndex + 1, total);
@@ -2875,6 +3292,7 @@
                 bar.currentIndex = -1;
                 updateCountDisplay(bar, 0, 0);
             }
+            updateExtendedHint(bar);
         });
 
         // 활성 검색바가 존재하고 매칭이 있으면 활성 바의 activeMatch를 최종 우선 적용
@@ -2919,6 +3337,7 @@
     //------------------------------------------------------------------------------------------------------
     function highlightActiveMatch(bar, takeFocus = false) {
         const inputMatchesMap = new Map();
+        let activeRanges = [];
 
         bar.matches.forEach((match, i) => {
             const isActive = (i === bar.currentIndex);
@@ -2947,8 +3366,13 @@
                     entry.hasActive = true;
                     entry.activeMatch = match;
                 }
+            } else if (match.type === 'range' && isActive) {
+                activeRanges = match.ranges;
             }
         });
+
+        // 편집기(range) 일치: 활성 하이라이트만 교체 (포커스·선택 영역은 편집기 캐럿을 바꾸므로 건드리지 않음)
+        if (rangeHighlightDocs.size > 0) setActiveRangeHighlight(bar, activeRanges);
 
         inputMatchesMap.forEach((entry, el) => {
             if (el.dataset.searchExtOrigOutline === undefined) {
@@ -3008,6 +3432,16 @@
                     m.type === 'input' && m.element === target && caret >= m.start && caret <= m.end);
                 if (idx !== -1) { hitBar = b; hitIndex = idx; break; }
             }
+        } else if (target.isContentEditable) {
+            // 편집기(range) 일치: 요소가 없으므로 클릭 좌표가 Range 사각형 안에 있는지로 판정
+            const x = e.clientX, y = e.clientY;
+            const hit = r => Array.from(r.getClientRects()).some(rc =>
+                x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom);
+            const candidates = activeBar ? [activeBar, ...bars.filter(b => b !== activeBar)] : bars;
+            for (const b of candidates) {
+                const idx = b.matches.findIndex(m => m.type === 'range' && m.ranges.some(hit));
+                if (idx !== -1) { hitBar = b; hitIndex = idx; break; }
+            }
         }
 
         if (!hitBar || hitIndex < 0) return;
@@ -3041,6 +3475,15 @@
         if (bar.currentIndex < 0 || bar.currentIndex >= bar.matches.length) return;
         const match = bar.matches[bar.currentIndex];
         if (!match) return;
+        if (match.type === 'cm') {
+            // 화면 밖 편집기 일치: 보조 스크립트로 해당 줄까지 스크롤하면 편집기가 줄을 그리므로, 재검색해 Range로 전환
+            bridgeCall(match.host, { op: 'reveal', from: match.from });
+            clearTimeout(domObserverTimer);
+            domObserverTimer = setTimeout(() => {
+                if (!isHighlighting && isBarVisible) performAllSearches(null);
+            }, 150);
+            return;
+        }
         const target = getMatchAnchor(match);
         if (!target) return;
 
@@ -3094,6 +3537,7 @@
     // 검색창을 닫을 때 감시자를 해제하여 불필요한 오버헤드 제거
     function stopDomObserver() {
         if (domObserver) { domObserver.disconnect(); domObserver = null; }
+        observeEditableHosts(null);
         clearTimeout(domObserverTimer);
     }
 
@@ -3120,11 +3564,11 @@
     //------------------------------------------------------------------------------------------------------
     function moveToNext(bar) {
         let total = bar.matches.length;
-        if (total === 0) return;
+        if (total === 0) { searchOnEmptyNavigation(bar); return; }
 
         // 마지막 → 처음으로 순환(page wrap)하는 경우 사용자가 페이지를 수정했을 수 있으므로 재검색으로 건수 갱신
         if (bar.currentIndex + 1 >= total) {
-            if (!rescanOnWrap(bar, false)) return;
+            if (!rescanOnWrap(bar, false)) { requestExtendedHint(bar); return; }
             total = bar.matches.length;
         } else {
             bar.currentIndex++;
@@ -3132,6 +3576,7 @@
 
         updateCountDisplay(bar, bar.currentIndex + 1, total);
         highlightActiveMatch(bar, true);
+        noteEdgeHint(bar);
         scrollToCurrentMatch(bar);
     }
 
@@ -3142,11 +3587,11 @@
     //------------------------------------------------------------------------------------------------------
     function moveToPrev(bar) {
         let total = bar.matches.length;
-        if (total === 0) return;
+        if (total === 0) { searchOnEmptyNavigation(bar); return; }
 
         // 처음 → 마지막으로 순환(page wrap)하는 경우 재검색으로 건수 갱신
         if (bar.currentIndex - 1 < 0) {
-            if (!rescanOnWrap(bar, true)) return;
+            if (!rescanOnWrap(bar, true)) { requestExtendedHint(bar); return; }
             total = bar.matches.length;
         } else {
             bar.currentIndex--;
@@ -3154,7 +3599,21 @@
 
         updateCountDisplay(bar, bar.currentIndex + 1, total);
         highlightActiveMatch(bar, true);
+        noteEdgeHint(bar);
         scrollToCurrentMatch(bar);
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // 일치 항목이 없는 상태에서 이전/다음 이동을 요청하면 재검색하고, 여전히 0건이면 라벨 깜빡임을 요청한다.
+    // 입력: bar - 검색바 인스턴스 객체
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function searchOnEmptyNavigation(bar) {
+        const raw = bar.useRegex ? bar.query : bar.query.trim();
+        if (!raw || (!bar.forceSearch && raw.length < MIN_SEARCH_LENGTH)) return;
+        performAllSearches(bar);
+        if (bar.matches.length > 0) scrollToCurrentMatch(bar);
+        else requestExtendedHint(bar);
     }
 
     //------------------------------------------------------------------------------------------------------
@@ -3312,12 +3771,14 @@
                 bar.forceSearch = true;
                 performAllSearches(bar);
                 if (bar.matches.length > 0) scrollToCurrentMatch(bar);
+                else requestExtendedHint(bar);
                 return;
             }
 
             if (hadTimer || bar.matches.length === 0) {
                 performAllSearches(bar);
                 if (bar.matches.length > 0) scrollToCurrentMatch(bar);
+                else requestExtendedHint(bar);
                 return;
             }
 

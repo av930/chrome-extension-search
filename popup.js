@@ -13,7 +13,8 @@ const DEFAULT_CONFIG = {
     highlightColor: '#ffe600',
     activeHighlightColor: '#ff8f00',
     ignoreDelimiters: '-',
-    textSelectGesture: true
+    textSelectGesture: true,
+    extendedSearch: { gerrit: true }
 };
 
 let currentShortcut = { ...DEFAULT_CONFIG.shortcut };
@@ -101,6 +102,12 @@ async function sendToActiveTab(type, failMessage) {
 
                     await chrome.scripting.executeScript({
                         target: { tabId: tab.id },
+                        files: ['page-bridge.js'],
+                        world: 'MAIN'
+                    }).catch(() => {});
+
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
                         files: ['content.js']
                     });
 
@@ -135,6 +142,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const ignoreDelimitersInput = document.getElementById('ignoreDelimiters');
     const highlightColorInput = document.getElementById('highlightColor');
     const activeHighlightColorInput = document.getElementById('activeHighlightColor');
+    const extGerritToggle = document.getElementById('extGerritToggle');
+    let extendedSearch = { ...DEFAULT_CONFIG.extendedSearch };
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName === 'local' && changes.showDashboard) {
@@ -151,7 +160,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'highlightColor',
         'activeHighlightColor',
         'ignoreDelimiters',
-        'textSelectGesture'
+        'textSelectGesture',
+        'extendedSearch'
     ], (result) => {
         // 단축키 설정 복원
         if (result.shortcut) {
@@ -183,6 +193,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // 하이라이트 색상 복원
         highlightColorInput.value = result.highlightColor || DEFAULT_CONFIG.highlightColor;
         activeHighlightColorInput.value = result.activeHighlightColor || DEFAULT_CONFIG.activeHighlightColor;
+
+        // Find in Extended 검색 대상 복원 (기본값: 켜짐)
+        if (result.extendedSearch && typeof result.extendedSearch === 'object') {
+            extendedSearch = { ...extendedSearch, ...result.extendedSearch };
+        }
+        extGerritToggle.checked = extendedSearch.gerrit !== false;
     });
 
 // ## 단계 210: 검색창 열기 및 도움말 액션 처리
@@ -311,6 +327,14 @@ document.addEventListener('DOMContentLoaded', () => {
     activeHighlightColorInput.addEventListener('change', () => {
         chrome.storage.local.set({ activeHighlightColor: activeHighlightColorInput.value }, () => {
             showToast('활성 색상이 저장되었습니다.');
+        });
+    });
+
+    // Find in Extended 검색 대상(gerrit: contenteditable 편집기) 토글 변경
+    extGerritToggle.addEventListener('change', () => {
+        extendedSearch = { ...extendedSearch, gerrit: extGerritToggle.checked };
+        chrome.storage.local.set({ extendedSearch }, () => {
+            showToast('extended search 설정이 저장되었습니다.');
         });
     });
 });

@@ -45,13 +45,16 @@
    - **동적 콘텐츠 자동 재검색**: `MutationObserver`로 SPA 라우팅, 무한 스크롤, AJAX 지연 로딩으로 새로 추가된 텍스트를 감지해 400ms 디바운스 후 현재 검색어를 자동 재적용
    - **숨김 텍스트 제외**: `display:none` / `visibility:hidden` 영역의 텍스트는 이동이 불가능하므로 일치 건수에서 제외하여 카운트 정확도 확보
    - **접힌 `<details>` 자동 펼침**: 접혀 있는 아코디언 내부의 일치 항목으로 이동 시 상위 `<details>` 요소를 자동으로 열어 화면에 노출
+   - **Find in Extended 모드 (contenteditable 편집기 검색)**: 검색바의 `Find in Page:` 라벨을 클릭하면 `Find in Extended:`로 바뀌고(다시 클릭하면 복귀), Gerrit 파일 편집 화면(CodeMirror 6) 같은 `contenteditable` 편집기 내용까지 검색. 편집기 DOM은 바꾸지 않고 CSS Custom Highlight API(`Range` + `::highlight()`)로만 표시해 편집 내용을 보호하며, 편집기 재렌더링(스크롤·입력)을 감시해 재검색하고 현재 항목을 유지. 활성 항목은 테두리 대신 색상·밑줄로 구분
+   - **편집기 문서 전체 검색 (보조 스크립트 `page-bridge.js`)**: CodeMirror 6 편집기는 화면 근처 줄만 DOM에 그리므로, 페이지 JavaScript 환경(MAIN world)에서 실행되는 보조 스크립트가 편집기 객체(`EditorView`)의 문서 전체에서 일치를 찾아 알려 줌. 화면 밖 일치도 건수에 포함되고 이전/다음 이동 시 해당 줄로 스크롤해 표시(편집기 문서·선택 영역은 읽기만 하고 스크롤 위치만 조정). 보조 스크립트가 없거나 CodeMirror 6이 아닌 편집기는 화면에 그려진 줄만 검색. 다른 대상(예: jenkins)은 같은 구조로 보조 스크립트의 `find`/`reveal` 처리를 확장
+   - **Extended 전환 안내 (라벨 깜빡임)**: `Find in Page` 모드에서 결과가 0건일 때 ① 편집기 문서(보조 스크립트 사용 시 화면 밖 포함)에서 일치가 집계되거나(툴팁에 건수 표시) ② `Enter`·`‹ ›`로 명시적으로 검색했는데 페이지에 편집기가 있으면, 라벨을 빨강/노랑으로 깜빡여 전환을 유도. 일치가 있어도 `‹ ›`로 마지막 일치 항목에 도달했을 때 편집기에 추가 일치가 있으면 같은 방식으로 깜빡임 (`gerrit` 설정 off 시 깜빡이지 않음)
 
    > **검색 제한 사항 (브라우저 보안/기술 제약)**
    > - **교차 출처(cross-origin) iframe**: 브라우저 동일 출처 정책상 문서 접근이 차단되어 검색 불가
    > - **closed 모드 Shadow DOM**: 스펙상 외부 스크립트 접근이 원천 차단되어 검색 불가
    > - **Chrome 내장 PDF 뷰어**: 플러그인 기반 렌더링으로 콘텐츠 스크립트가 접근 불가 (PDF는 브라우저 기본 `Ctrl+F` 사용 권장)
    > - **`<input>` / `<textarea>` 입력값**: 폼 입력값은 `<mark>` 래핑이 불가능하여 검색 대상에서 제외
-   > - **`contenteditable` 편집 영역**: 사용자의 편집 내용 손상을 방지하기 위해 의도적으로 제외
+   > - **`contenteditable` 편집 영역**: `Find in Page` 모드에서는 제외되며 `Find in Extended` 모드에서만 검색 (CodeMirror 6 외 편집기는 화면에 그려진 줄 한정)
    > - **`<canvas>` / 이미지 내 텍스트**: 텍스트 노드가 아닌 픽셀 데이터이므로 검색 불가
    > - `chrome://`, Chrome 웹 스토어 등 브라우저 보호 페이지에서는 확장 프로그램 주입 자체가 차단됨
 
@@ -91,6 +94,7 @@
    - **text 선택 (shift+ctrl+leftclick)**: 기본 켜짐. 끄면 Ctrl+Shift 조합의 클릭/휠이 브라우저 기본 동작으로 돌아감
    - **선택기능 무시구분자 설정**: 기본값 `-` (단어 확장 시 구분자로 취급하지 않을 문자 목록 자유 설정)
    - 1번 검색바 일반 하이라이트 색상 및 활성 색상 커스터마이징 (컬러 피커)
+   - **extended search config** (V로 펼치기): `Find in Extended` 모드의 추가 검색 대상. `gerrit`(contenteditable 편집기, 기본 켜짐) 체크 해제 시 Extended 모드에서도 편집기를 검색하지 않음
    - **개발자 후원 및 피드백**: 팝업 내 `Donate & feedback : av9300@gmail.com` 안내 배치
    - 변경 즉시 `chrome.storage.local`에 저장 및 피드백 안내 (다른 PC와 동기화하지 않음)
 
@@ -103,6 +107,7 @@ chrome-extension-search/
 ├── manifest.json       # Manifest V3 메타데이터, content_scripts 및 권한 설정
 ├── background.js       # 백그라운드 Service Worker (초기 기본 설정값 세팅)
 ├── content.js          # 웹 페이지 내 다중 검색 바 UI 생성, 하이라이트 및 이동 로직
+├── page-bridge.js      # MAIN world 보조 스크립트 (CodeMirror 6 문서 전체 검색·스크롤)
 ├── content.css         # 웹 페이지 내 하이라이트 mark 태그 스타일 정의
 ├── popup.html          # 브라우저 툴바 팝업 UI (현재 탭 검색창 호출 및 통합 옵션 설정)
 ├── popup.css           # 팝업 전용 스타일시트

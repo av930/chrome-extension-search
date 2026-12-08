@@ -94,7 +94,7 @@
    - **text 선택 (shift+ctrl+leftclick)**: 기본 켜짐. 끄면 Ctrl+Shift 조합의 클릭/휠이 브라우저 기본 동작으로 돌아감
    - **선택기능 무시구분자 설정**: 기본값 `-` (단어 확장 시 구분자로 취급하지 않을 문자 목록 자유 설정)
    - 1번 검색바 일반 하이라이트 색상 및 활성 색상 커스터마이징 (컬러 피커)
-   - **extended search config** (V로 펼치기): `Find in Extended` 모드의 추가 검색 대상. `gerrit`(contenteditable 편집기, 기본 켜짐) 체크 해제 시 Extended 모드에서도 편집기를 검색하지 않음
+   - **extended search config** (V로 펼치기): `Find in Extended` 모드의 추가 검색 대상. `gerrit`(contenteditable 편집기, 기본 켜짐) 체크 해제 시 Extended 모드에서도 편집기를 검색하지 않음. `jenkins`(`<select>` 드롭다운 옵션 텍스트, 기본 켜짐)는 일치한 옵션마다 1건으로 세고 옵션 배경색과 select 테두리로 표시(활성 옵션은 활성 색상, 화면으로 스크롤하며 선택값은 바꾸지 않음). `Find in Page` 모드에서는 일치 시 라벨이 깜빡여 전환을 유도
    - **개발자 후원 및 피드백**: 팝업 내 `Donate & feedback : av9300@gmail.com` 안내 배치
    - 변경 즉시 `chrome.storage.local`에 저장 및 피드백 안내 (다른 PC와 동기화하지 않음)
 

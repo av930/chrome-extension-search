@@ -14,7 +14,7 @@ const DEFAULT_CONFIG = {
     activeHighlightColor: '#ff8f00',
     ignoreDelimiters: '-',
     textSelectGesture: true,
-    extendedSearch: { gerrit: true }
+    extendedSearch: { gerrit: true, jenkins: true }
 };
 
 let currentShortcut = { ...DEFAULT_CONFIG.shortcut };
@@ -143,6 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const highlightColorInput = document.getElementById('highlightColor');
     const activeHighlightColorInput = document.getElementById('activeHighlightColor');
     const extGerritToggle = document.getElementById('extGerritToggle');
+    const extJenkinsToggle = document.getElementById('extJenkinsToggle');
     let extendedSearch = { ...DEFAULT_CONFIG.extendedSearch };
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -199,6 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
             extendedSearch = { ...extendedSearch, ...result.extendedSearch };
         }
         extGerritToggle.checked = extendedSearch.gerrit !== false;
+        extJenkinsToggle.checked = extendedSearch.jenkins !== false;
     });
 
 // ## 단계 210: 검색창 열기 및 도움말 액션 처리
@@ -333,6 +335,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // Find in Extended 검색 대상(gerrit: contenteditable 편집기) 토글 변경
     extGerritToggle.addEventListener('change', () => {
         extendedSearch = { ...extendedSearch, gerrit: extGerritToggle.checked };
+        chrome.storage.local.set({ extendedSearch }, () => {
+            showToast('extended search 설정이 저장되었습니다.');
+        });
+    });
+
+    // Find in Extended 검색 대상(jenkins: select 옵션 텍스트) 토글 변경
+    extJenkinsToggle.addEventListener('change', () => {
+        extendedSearch = { ...extendedSearch, jenkins: extJenkinsToggle.checked };
         chrome.storage.local.set({ extendedSearch }, () => {
             showToast('extended search 설정이 저장되었습니다.');
         });

@@ -83,8 +83,8 @@
         lastBarsState: null,
         ignoreDelimiters: '-',
         textSelectGesture: true,
-        // Find in Extended 모드의 추가 검색 대상 (gerrit: contenteditable 편집기)
-        extendedSearch: { gerrit: true }
+        // Find in Extended 모드의 추가 검색 대상 (gerrit: contenteditable 편집기, jenkins: <select> 옵션 텍스트)
+        extendedSearch: { gerrit: true, jenkins: true }
     };
 
     // UI 인스턴스 및 런타임 제어 상태 변수
@@ -337,7 +337,7 @@
         if (changes.ignoreDelimiters) config.ignoreDelimiters = changes.ignoreDelimiters.newValue;
         if (changes.textSelectGesture) config.textSelectGesture = changes.textSelectGesture.newValue === true;
         if (changes.extendedSearch) {
-            config.extendedSearch = { gerrit: true, ...(changes.extendedSearch.newValue || {}) };
+            config.extendedSearch = { gerrit: true, jenkins: true, ...(changes.extendedSearch.newValue || {}) };
             if (isBarVisible) performAllSearches();
         }
     });
@@ -454,6 +454,7 @@
                     <div class="help-image-scroll"><img class="help-search-image" alt="multi-search의 대시보드와 두 개의 검색바" width="731" height="213"></div>
                     <figcaption class="help-note">
                         <strong>검색어 입력:</strong> 3글자 이상은 입력하는 즉시 자동 검색됩니다. 1~2글자는 ${kbd('Enter')}를 눌러야 검색됩니다.
+                        <br><strong>Find in Extended:</strong> 확장영역에서 검색된 문자열 존재시 'Find in Page'가 깜빡이며, 이를 통해 확장검색이 가능합니다.
                     </figcaption>
                 </figure>
                 <div class="help-columns">
@@ -506,7 +507,7 @@
                         ${row(kbd('text 선택'), 'Ctrl+Shift+클릭·휠으로 텍스트 선택기능 사용<br><small>off시 ctrl+shift+ 마우스는 동작안함</small>')}
                         ${row(kbd('선택기능 무시구분자'), '단어 확장 시 구분자로 보지 않을 문자 (기본 -)<br><small>ex: im-him을 1단어로 취급</small>')}
                         ${row(kbd('하이라이트 색상'), '검색 keyword 색상<br><small>클릭하여 색상변경가능</small>')}
-                        ${row(kbd('extended search config'), 'Find in Extended 모드의 추가 검색 대상 선택 (V로 펼치기)<br><small>gerrit: Gerrit 파일 편집 등 contenteditable 편집기 (기본 on)</small>')}
+                        ${row(kbd('extended search config'), 'Find in Extended 모드의 추가 검색 대상 선택 (V로 펼치기)<br><small>gerrit: Gerrit 파일 편집 등 contenteditable 편집기 (기본 on)<br>jenkins: &lt;select&gt; 옵션 텍스트, 일치한 옵션을 배경색으로 표시 (기본 on)</small>')}
                         ${row(kbd('저장'), '모든 설정은 즉시저장됨')}
                     </ul>
                 </section>
@@ -2327,8 +2328,12 @@
             try {
                 inputMatches = root.querySelectorAll('.search-ext-input-highlight, .search-ext-input-active');
             } catch (e) { return; }
-
+            found += inputMatches.length;
             inputMatches.forEach(el => {
+                if (el.tagName === 'SELECT') {
+                    restoreSelectSize(el);
+                    el.querySelectorAll('option').forEach(o => { o.style.backgroundColor = ''; o.style.color = ''; });
+                }
                 el.classList.remove('search-ext-input-highlight', 'search-ext-input-active');
                 if (el.dataset.searchExtOrigOutline !== undefined) {
                     el.style.outline = el.dataset.searchExtOrigOutline;
@@ -2558,7 +2563,7 @@
 
     //------------------------------------------------------------------------------------------------------
     // 일치 항목의 대표 엘리먼트를 반환한다 (mark 일치는 첫 번째 조각, range 일치는 첫 Range의 부모 요소,
-    // input 일치는 해당 입력 요소).
+    // input 일치는 해당 입력 요소, select 일치는 일치한 <option>).
     // 입력: match - 검색바 matches 배열의 일치 항목
     // 출력: 대표 엘리먼트 또는 null
     //------------------------------------------------------------------------------------------------------
@@ -2571,6 +2576,7 @@
             const node = range.startContainer;
             return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
         }
+        if (match.type === 'select') return match.option;
         return match.element;
     }
 
@@ -2736,7 +2742,8 @@
     // 출력: 없음
     //------------------------------------------------------------------------------------------------------
     function updateExtendedHint(bar) {
-        const base = !bar.extended && !!bar.query.trim() && config.extendedSearch.gerrit !== false;
+        const base = !bar.extended && !!bar.query.trim() &&
+            (config.extendedSearch.gerrit !== false || config.extendedSearch.jenkins !== false);
         const canHint = base && bar.matches.length === 0;
         const byHits = canHint && bar.extendedHits > 0;
         const byAction = canHint && bar.zeroActionHint && lastSearchSawEditable;
@@ -2953,6 +2960,8 @@
 
         // contenteditable 편집기 텍스트 포함 여부 (설정 gerrit on일 때 항상 순회: Extended 바는 검색, Page 바는 깜빡임 판정용 집계)
         const includeEditable = config.extendedSearch.gerrit !== false;
+        // <select> 옵션 텍스트 포함 여부 (설정 jenkins on일 때 항상 순회: Extended 바는 검색, Page 바는 깜빡임 판정용 집계)
+        const includeSelect = config.extendedSearch.jenkins !== false;
         const anyExtended = activeSearchBars.some(item => item.bar.extended);
         const editableHosts = new Set();
         lastSearchSawEditable = false;
@@ -2981,10 +2990,14 @@
                         tag === 'VIDEO' ||
                         tag === 'OBJECT' ||
                         tag === 'IFRAME' ||
-                        tag === 'FRAME' ||
-                        tag === 'SELECT'
+                        tag === 'FRAME'
                     ) {
                         return NodeFilter.FILTER_REJECT;
+                    }
+
+                    // Jenkins 설정 on: <select> 옵션 텍스트도 검색 대상 (옵션 자식 텍스트 노드는 아래 텍스트 필터에서 제외)
+                    if (tag === 'SELECT') {
+                        return includeSelect ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
                     }
 
                     if (isSearchableInputElement(node)) {
@@ -3081,7 +3094,11 @@
                     entry = {
                         isText: false,
                         node: currentNode,
-                        text: currentNode.value || currentNode.placeholder || '',
+                        isSelect: currentNode.tagName === 'SELECT',
+                        options: currentNode.tagName === 'SELECT' ? Array.from(currentNode.options) : null,
+                        text: currentNode.tagName === 'SELECT'
+                            ? Array.from(currentNode.options, o => o.text).join('\n')
+                            : (currentNode.value || currentNode.placeholder || ''),
                         targetEl: currentNode
                     };
                 }
@@ -3112,6 +3129,35 @@
         // 각 노드별 일치 구간 계산 및 하이라이트/매치 등록 (1000개 도달 시 즉시 중지)
         for (const item of nodesToProcess) {
             if (areAllBarsFull()) break;
+
+            // <select> 옵션 텍스트: 옵션마다 일치 항목 1건으로 등록 (닫힌 드롭다운 안의 텍스트라 <mark>를 넣을 수 없어
+            // select 테두리 + 옵션 배경색으로 표시하고, 활성 옵션이 있는 select는 목록 형태로 펼쳐 보여줌)
+            // Page 바는 깜빡임 판정용 건수만 집계
+            if (item.isSelect) {
+                const selectEl = item.node;
+                activeSearchBars.forEach(({ bar, regex }) => {
+                    for (const option of item.options) {
+                        if (bar.matches.length >= MAX_MATCHES_PER_BAR) break;
+                        regex.lastIndex = 0;
+                        if (!regex.test(option.text)) continue;
+                        if (!bar.extended) {
+                            bar.extendedHits++;
+                            continue;
+                        }
+                        if (selectEl.dataset.searchExtOrigOutline === undefined) {
+                            selectEl.dataset.searchExtOrigOutline = selectEl.style.outline || '';
+                            selectEl.dataset.searchExtOrigOutlineOffset = selectEl.style.outlineOffset || '';
+                        }
+                        selectEl.classList.add('search-ext-input-highlight');
+                        selectEl.style.outline = `2px solid ${bar.colorConfig.highlight}`;
+                        selectEl.style.outlineOffset = '-1px';
+                        option.style.backgroundColor = bar.colorConfig.highlight;
+                        option.style.color = bar.colorConfig.text;
+                        bar.matches.push({ type: 'select', element: selectEl, option: option, bar: bar });
+                    }
+                });
+                continue;
+            }
 
             const text = item.text;
             const intervals = [];
@@ -3331,6 +3377,38 @@
     }
 
     //------------------------------------------------------------------------------------------------------
+    // 활성 일치 옵션이 있는 <select>는 목록 형태(size)로 펼쳐 활성 옵션이 보이게 하고, 그렇지 않으면 원래 size로 되돌린다.
+    // 선택값(selectedIndex)은 바꾸지 않는다.
+    // 입력: selectEl - <select> 요소, activeOption - 활성 일치 옵션 또는 null
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function syncSelectListbox(selectEl, activeOption) {
+        if (!activeOption) {
+            restoreSelectSize(selectEl);
+            return;
+        }
+        if (selectEl.dataset.searchExtOrigSize === undefined) {
+            selectEl.dataset.searchExtOrigSize = selectEl.getAttribute('size') || '';
+        }
+        const rows = Math.min(selectEl.options.length, 10);
+        if (selectEl.size < rows) selectEl.size = rows;
+        selectEl.scrollTop = activeOption.offsetTop - (selectEl.clientHeight - activeOption.offsetHeight) / 2;
+    }
+
+    //------------------------------------------------------------------------------------------------------
+    // syncSelectListbox가 바꾼 <select>의 size 속성을 원래대로 복원한다 (변경한 적이 없으면 아무 일도 하지 않음).
+    // 입력: selectEl - <select> 요소
+    // 출력: 없음
+    //------------------------------------------------------------------------------------------------------
+    function restoreSelectSize(selectEl) {
+        const orig = selectEl.dataset.searchExtOrigSize;
+        if (orig === undefined) return;
+        if (orig === '') selectEl.removeAttribute('size');
+        else selectEl.setAttribute('size', orig);
+        delete selectEl.dataset.searchExtOrigSize;
+    }
+
+    //------------------------------------------------------------------------------------------------------
     // 현재 검색바에서 활성화된 일치 항목과 일반 일치 항목의 하이라이트 색상 및 아웃라인을 구분 적용한다.
     // 입력: bar - 검색바 인스턴스 객체
     // 출력: 없음
@@ -3356,12 +3434,17 @@
                         el.style.outline = 'none';
                     }
                 });
-            } else if (match.type === 'input') {
+            } else if (match.type === 'input' || match.type === 'select') {
                 const el = match.element;
                 if (!inputMatchesMap.has(el)) {
                     inputMatchesMap.set(el, { hasActive: false, activeMatch: null });
                 }
                 const entry = inputMatchesMap.get(el);
+                // <select> 옵션 일치: 옵션별 배경색 (드롭다운/목록을 펼쳤을 때 보임), 활성 옵션은 활성 색상
+                if (match.type === 'select') {
+                    match.option.style.backgroundColor = isActive ? bar.colorConfig.active : bar.colorConfig.highlight;
+                    match.option.style.color = isActive ? bar.colorConfig.activeText : bar.colorConfig.text;
+                }
                 if (isActive) {
                     entry.hasActive = true;
                     entry.activeMatch = match;
@@ -3399,6 +3482,9 @@
                 el.classList.add('search-ext-input-highlight');
                 el.style.outline = `2px solid ${bar.colorConfig.highlight}`;
                 el.style.outlineOffset = '-1px';
+            }
+            if (el.tagName === 'SELECT') {
+                syncSelectListbox(el, entry.hasActive ? entry.activeMatch.option : null);
             }
         });
     }
